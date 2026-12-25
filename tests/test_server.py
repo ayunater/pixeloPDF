@@ -1104,10 +1104,25 @@ class ServerTest(unittest.TestCase):
         api._reload_library()
         self.assertIs(session.visual, visual)
 
+    @staticmethod
+    def _vectors(tmp: str) -> Path:
+        vectors = Path(tmp) / "vectors"
+        vectors.mkdir()
+        (vectors / "0.npz").write_bytes(b"stub")
+        return vectors
+
     def test_overview_does_not_swallow_an_unreadable_index(self) -> None:
-        with mock.patch("src.server.load_index", side_effect=SearchError("broken index")):
-            with self.assertRaises(SearchError):
-                document_overview()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("src.server.paths.vectors_dir", return_value=self._vectors(tmp)):
+                with mock.patch("src.server.load_index", side_effect=SearchError("broken index")):
+                    with self.assertRaises(SearchError):
+                        document_overview()
+
+    def test_overview_is_empty_after_the_text_index_was_deleted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("src.server.paths.vectors_dir", return_value=Path(tmp) / "vectors"):
+                with mock.patch("src.server.load_index", side_effect=AssertionError("index loaded")):
+                    self.assertEqual(document_overview(), [])
 
     def test_upload_refuses_a_non_pdf_and_removes_a_failed_copy(self) -> None:
         def add(path: Path, progress=None, visual_progress=None, visual=None):
@@ -1144,18 +1159,20 @@ class ServerTest(unittest.TestCase):
                 {"doc_id": "my-paper", "page": 1},
             ]
         )
-        with mock.patch("src.server.load_index", return_value=index):
-            with mock.patch(
-                "src.server.library.read_registry",
-                return_value={"my-paper": {"path": "x"}},
-            ):
-                self.assertEqual(
-                    document_overview(),
-                    [
-                        {"id": "demo-a", "pages": 2, "demo": True},
-                        {"id": "my-paper", "pages": 1, "demo": False},
-                    ],
-                )
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("src.server.paths.vectors_dir", return_value=self._vectors(tmp)):
+                with mock.patch("src.server.load_index", return_value=index):
+                    with mock.patch(
+                        "src.server.library.read_registry",
+                        return_value={"my-paper": {"path": "x"}},
+                    ):
+                        self.assertEqual(
+                            document_overview(),
+                            [
+                                {"id": "demo-a", "pages": 2, "demo": True},
+                                {"id": "my-paper", "pages": 1, "demo": False},
+                            ],
+                        )
 
     # -- request hardening ----------------------------------------------
 

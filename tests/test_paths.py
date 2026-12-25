@@ -155,6 +155,9 @@ class PathsTest(unittest.TestCase):
             exe.write_bytes(b"")
             launcher = app / "bin" / "pixeloPDF.cmd"
             launcher.write_text("@echo off\n", encoding="utf-8")
+            # Compare resolved paths: CI temp folders can carry an 8.3 short
+            # name, and cli_launcher() resolves sys.executable.
+            launcher = launcher.resolve()
             with (
                 mock.patch.object(paths, "is_frozen", return_value=True),
                 mock.patch.object(sys, "executable", str(exe)),
