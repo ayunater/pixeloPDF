@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 
 
 def healthy(port: int, timeout: float = 0.7) -> bool:
-    """Is a capstone-rag API already listening on this port?"""
+    """Is a pixelopdf API already listening on this port?"""
     try:
         url = f"http://127.0.0.1:{port}/api/health"
         with urllib.request.urlopen(url, timeout=timeout) as response:
@@ -43,7 +43,7 @@ def healthy(port: int, timeout: float = 0.7) -> bool:
                 return False
             payload = json.loads(response.read() or b"{}")
             return (
-                payload.get("app") == "capstone-rag"
+                payload.get("app") == "pixelopdf"
                 and isinstance(payload.get("version"), str)
             )
     except (OSError, ValueError, urllib.error.URLError):
@@ -51,7 +51,7 @@ def healthy(port: int, timeout: float = 0.7) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Open the capstone-rag window.")
+    parser = argparse.ArgumentParser(description="Open the pixelopdf window.")
     parser.add_argument(
         "--port",
         type=int,
@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
                 token=secrets.token_urlsafe(24),
             )
             threading.Thread(
-                target=server.serve_forever, name="capstone-api", daemon=True
+                target=server.serve_forever, name="pixelopdf-api", daemon=True
             ).start()
 
     try:
@@ -117,8 +117,15 @@ def main(argv: list[str] | None = None) -> int:
             width=1280,
             height=840,
             min_size=(900, 620),
+            # pywebview turns selection off by default, which made the install
+            # and rebuild commands impossible to copy out of Settings.
+            text_select=True,
         )
-        webview.start()
+        # pywebview defaults to a throwaway WebView2 profile, so localStorage
+        # (the saved conversation history) vanished at every launch. Keep the
+        # profile under the per-user app-data folder instead.
+        storage = paths.ensure(paths.data_dir() / "webview")
+        webview.start(private_mode=False, storage_path=str(storage))
     finally:
         if server is not None:
             server.shutdown()

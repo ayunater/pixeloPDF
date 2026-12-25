@@ -33,10 +33,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from src import embed, library, llm, logs, paths, providers, settings, version
+from src import embed, library, llm, logs, paths, providers, rebuild, settings, version, vision_env
 from src.chat import ChatBusy, ChatSession
 from src.loader import PdfError
 from src.pageimage import PageImageError, document_path, render_page
+from src.retrieval import VisualService
 from src.search import SearchError, load_index
 from src.suggestions import sample_questions
 
@@ -78,10 +79,11 @@ def document_overview() -> list[dict]:
     from the window (or the CLI) and can be removed without editing the
     manifest; the demo library is not removable from the UI.
     """
-    try:
-        index = load_index()
-    except SearchError:
+    vector_root = paths.vectors_dir()
+    if not vector_root.is_dir() or not any(vector_root.glob("*.npz")):
+        # The text index was deleted from Settings and not rebuilt yet.
         return []
+    index = load_index()
 
     try:
         imported = library.read_registry()
@@ -131,6 +133,18 @@ def _free_name(target: Path) -> Path:
     raise ApiError("too many uploads with that name", status=409)
 
 
+def _embedding_phase(state: str = "pending", done: int = 0, total: int = 0) -> dict:
+    """One modality's live status inside an upload job (text or page images)."""
+    done = int(done)
+    total = int(total)
+    return {
+        "state": state,
+        "done": done,
+        "total": total,
+        "percent": int(round(100 * done / total)) if total > 0 else 0,
+    }
+
+
 def page_url(doc_id: str, page: int) -> str:
     return f"/api/page?doc={quote(doc_id)}&page={int(page)}"
 
@@ -146,6 +160,19 @@ def thumb_url(doc_id: str, page: int) -> str:
 # the text index is still an explicit CLI step.
 _READ_ONLY_SETTINGS: set[str] = set()
 _SETTING_RANGES = {"top_k": (1, 10), "request_timeout": (5, 600)}
+# Keys where an empty string is meaningful: clear the interpreter path back to
+# auto-discovery, clear the hosted model id, or clear a saved API key.
+_EMPTY_OK_SETTINGS = {"vision_python", "vision_cache", "hosted_model", "hosted_api_key"}
+_SETTING_MAX_LENGTHS = {
+    "vision_python": 500,
+    "vision_cache": 500,
+    "hosted_api_key": 500,
+    "hosted_base_url": 500,
+    "vision_model": 200,
+    "hosted_model": 200,
+}
+_VISION_DEVICES = ("auto", "xpu", "cuda", "cpu")
+_ANSWER_ROUTES = ("local", "hosted")
 
 
 def _clean_changes(changes: dict) -> dict:
@@ -181,8 +208,16 @@ def _clean_changes(changes: dict) -> dict:
             if not isinstance(raw, str):
                 raise ApiError(f"{key} must be text", status=400)
             value = raw.strip()
-            if not value or len(value) > 200:
-                raise ApiError(f"{key} must be 1 to 200 characters", status=400)
+            limit = _SETTING_MAX_LENGTHS.get(key, 200)
+            if key in _EMPTY_OK_SETTINGS:
+                if len(value) > limit:
+                    raise ApiError(
+                        f"{key} must be at most {limit} characters", status=400
+                    )
+            elif not value or len(value) > limit:
+                raise ApiError(
+                    f"{key} must be 1 to {limit} characters", status=400
+                )
 
         if key == "provider":
             value = value.lower()
@@ -191,13 +226,44 @@ def _clean_changes(changes: dict) -> dict:
                     f"provider must be one of: {', '.join(providers.ids())}",
                     status=400,
                 )
-        elif key == "base_url":
+        elif key in {"base_url", "hosted_base_url"}:
             parsed = urlparse(value)
             if parsed.scheme not in {"http", "https"} or not parsed.netloc:
                 raise ApiError(
-                    "base_url must be an http:// or https:// address", status=400
+                    f"{key} must be an http:// or https:// address", status=400
                 )
             value = value.rstrip("/")
+        elif key == "vision_python":
+            value = value.strip().strip('"').strip("'")
+        elif key == "vision_cache":
+            value = value.strip().strip('"').strip("'")
+            if value and not Path(value).expanduser().is_dir():
+                raise ApiError(
+                    f"vision_cache folder does not exist: {Path(value).expanduser()}",
+                    status=400,
+                )
+        elif key == "vision_device":
+            value = value.lower()
+            if value not in _VISION_DEVICES:
+                raise ApiError(
+                    f"vision_device must be one of: {', '.join(_VISION_DEVICES)}",
+                    status=400,
+                )
+        elif key == "answer_route":
+            value = value.lower()
+            if value not in _ANSWER_ROUTES:
+                raise ApiError(
+                    f"answer_route must be one of: {', '.join(_ANSWER_ROUTES)}",
+                    status=400,
+                )
+        elif key == "hosted_provider":
+            value = value.lower()
+            if value not in providers.hosted_ids():
+                raise ApiError(
+                    "hosted_provider must be one of: "
+                    + ", ".join(providers.hosted_ids()),
+                    status=400,
+                )
         clean[key] = value
     return clean
 
@@ -217,6 +283,7 @@ class Api:
         remove=library.remove_document,
         uploads=paths.uploads_dir,
         load=load_index,
+        visual=None,
     ) -> None:
         self._session_factory = session_factory
         self._overview = overview
@@ -227,6 +294,7 @@ class Api:
         self._remove = remove
         self._uploads = uploads
         self._load = load
+        self._visual = visual if visual is not None else VisualService()
         self._sessions: dict[str, ChatSession] = {}
         # One copy of the index for every session and one cached document list.
         # Reloading 19 MB of vectors per tab, per Clear or per /api/health was
@@ -247,7 +315,7 @@ class Api:
 
     def health(self) -> dict:
         """A constant-time answer: the shell probes this on every launch."""
-        return {"ok": True, "app": "capstone-rag", "version": SERVER_VERSION}
+        return {"ok": True, "app": "pixelopdf", "version": SERVER_VERSION}
 
     def documents(self) -> list[dict]:
         with self._lock:
@@ -273,12 +341,20 @@ class Api:
 
         ``overridden`` lists keys an environment variable currently wins over,
         so the page can say "saved, but the shell overrides it" instead of
-        pretending a change took effect.
+        pretending a change took effect. The hosted API key is write-only: the
+        raw value is never returned, only a flag saying one is saved.
         """
+        values = settings.load()
+        saved_key = str(values.get("hosted_api_key") or "").strip()
+        values["hosted_api_key"] = ""
+        api_key_env = settings.ENV_KEYS["hosted_api_key"]
         return {
-            "values": settings.load(),
+            "values": values,
             "defaults": dict(settings.DEFAULTS),
             "providers": providers.choices(),
+            "hosted_providers": providers.hosted_choices(),
+            "hosted_api_key_set": bool(saved_key),
+            "hosted_api_key_env": bool(os.environ.get(api_key_env)),
             "read_only": sorted(_READ_ONLY_SETTINGS),
             "overridden": sorted(
                 key for key, env in settings.ENV_KEYS.items() if os.environ.get(env)
@@ -286,6 +362,7 @@ class Api:
             "settings_file": str(paths.settings_file()),
             "logs_dir": str(paths.logs_dir()),
             "log_file": str(logs.log_file()),
+            "commands": paths.rebuild_commands(),
         }
 
     def write_settings(self, changes: dict) -> dict:
@@ -294,13 +371,91 @@ class Api:
         with self._settings_lock:
             settings.save(clean)
         log.info("settings changed: %s", ", ".join(sorted(clean)))
+        if any(
+            key in clean
+            for key in ("vision_python", "vision_model", "vision_device", "vision_cache")
+        ):
+            # Close any running encoder worker and drop the cached index:
+            # the interpreter, model or device may have changed.
+            reset = getattr(self._visual, "reset", None)
+            if callable(reset):
+                reset()
+            else:
+                invalidate = getattr(self._visual, "invalidate", None)
+                if callable(invalidate):
+                    invalidate()
+            if "vision_python" in clean:
+                vision_env.clear_probe_cache()
         return self.read_settings()
 
-    def test_models(self) -> dict:
-        """Check the configured local route and both models, without a generation."""
+    def vision_status(self, *, refresh: bool = False) -> dict:
+        """Page-image retrieval readiness for Settings: interpreter, hardware and index."""
         config = settings.load()
+        configured = str(config.get("vision_python") or "").strip()
+        model = (
+            str(config.get("vision_model") or "").strip()
+            or str(settings.DEFAULTS["vision_model"])
+        )
+        device = str(config.get("vision_device") or "auto").strip().lower()
+        selected, info, attempts = vision_env.select_interpreter(configured, refresh=refresh)
+        hardware = vision_env.hardware_info(refresh=refresh)
+        chosen_python = selected or configured or (info or {}).get("python") or "python"
+        note = vision_env.compatibility(hardware, info, python=chosen_python)
+        return {
+            "available": bool(selected and info and info.get("ok")),
+            "cache": vision_env.resolve_vision_cache(model),
+            "configured_python": configured,
+            "python": selected or "",
+            "interpreter": info,
+            "attempts": attempts,
+            "model": model,
+            "device": device,
+            "hardware": {
+                "plan": hardware.get("plan"),
+                "cpu": hardware.get("cpu"),
+                "gpus": hardware.get("gpus") or [],
+                "url": hardware.get("url"),
+            },
+            "compatibility": note,
+            "index": vision_env.index_status(model),
+        }
+
+    # -- model checks ----------------------------------------------------
+
+    def _sub_check(
+        self,
+        *,
+        route: str,
+        provider: str,
+        label: str,
+        base_url: str,
+        model: str,
+        models: list[str],
+        missing: list[str],
+        message: str,
+        hint: str,
+        reachable: bool,
+    ) -> dict:
+        return {
+            "route": route,
+            "ok": reachable and not missing,
+            "reachable": bool(reachable),
+            "provider": provider,
+            "provider_label": label,
+            "base_url": base_url,
+            "model": model,
+            "models": list(models),
+            "missing": list(missing),
+            "message": message,
+            "hint": hint,
+        }
+
+    def _test_local_models(self, config: dict) -> dict:
+        """The original single-route check: one server for answer and embeddings."""
         provider_id = config.get("provider", providers.DEFAULT_PROVIDER)
-        info = providers.get(provider_id)
+        info = providers.PROVIDERS.get(str(provider_id).strip().lower()) or providers.get(
+            provider_id
+        )
         provider_id = str(info["id"])
         provider_label = str(info["label"])
         answer_model = config["answer_model"]
@@ -321,14 +476,43 @@ class Api:
                 provider=provider_id,
             )
         except llm.LLMError as exc:
+            message = str(exc)
+            hint = str(info["start_hint"])
+            answer = self._sub_check(
+                route="local",
+                provider=provider_id,
+                label=provider_label,
+                base_url=base_url,
+                model=answer_model,
+                models=[],
+                missing=[answer_model],
+                message=message,
+                hint=hint,
+                reachable=False,
+            )
+            embedding = self._sub_check(
+                route="local",
+                provider=provider_id,
+                label=provider_label,
+                base_url=base_url,
+                model=embed_model,
+                models=[],
+                missing=[embed_model],
+                message=message,
+                hint=hint,
+                reachable=False,
+            )
             return {
                 "ok": False,
                 "reachable": False,
                 **base,
                 "models": [],
                 "missing": [answer_model, embed_model],
-                "hint": str(info["start_hint"]),
-                "message": str(exc),
+                "hint": hint,
+                "message": message,
+                "route": "local",
+                "answer": answer,
+                "embedding": embedding,
             }
 
         # Model ids are exact on these routes: LM Studio's labels, Ollama tags
@@ -347,6 +531,47 @@ class Api:
         else:
             message = f"{provider_label} answered and both models are available."
             hint = f"{provider_label} is ready."
+
+        answer_ok = answer_model in installed
+        embed_ok = embed_model in installed
+
+        def gap(model: str, what: str) -> tuple[str, str]:
+            return (
+                f"{provider_label} answered, but the {what} model {model!r} "
+                "is not in its model list.",
+                str(info["missing_hint"]),
+            )
+
+        answer_message, answer_hint = (
+            (message, hint) if answer_ok else gap(answer_model, "answer")
+        )
+        embed_message, embed_hint = (
+            (message, hint) if embed_ok else gap(embed_model, "embedding")
+        )
+        answer = self._sub_check(
+            route="local",
+            provider=provider_id,
+            label=provider_label,
+            base_url=base_url,
+            model=answer_model,
+            models=models,
+            missing=[] if answer_ok else [answer_model],
+            message=answer_message,
+            hint=answer_hint,
+            reachable=True,
+        )
+        embedding = self._sub_check(
+            route="local",
+            provider=provider_id,
+            label=provider_label,
+            base_url=base_url,
+            model=embed_model,
+            models=models,
+            missing=[] if embed_ok else [embed_model],
+            message=embed_message,
+            hint=embed_hint,
+            reachable=True,
+        )
         return {
             "ok": not missing,
             "reachable": True,
@@ -355,7 +580,214 @@ class Api:
             "missing": missing,
             "hint": hint,
             "message": message,
+            "route": "local",
+            "answer": answer,
+            "embedding": embedding,
         }
+
+    def _probe_local_embedding(self, config: dict) -> dict:
+        """Check the always-local embedding route used alongside a hosted answer."""
+        info = providers.get(config.get("provider", providers.DEFAULT_PROVIDER))
+        provider_id = str(info["id"])
+        provider_label = str(info["label"])
+        base_url = str(config.get("base_url") or "")
+        embed_model = str(config.get("embed_model") or "")
+        hint = str(info["start_hint"])
+        try:
+            models = llm.list_models(
+                base_url,
+                timeout=min(6.0, float(config["request_timeout"])),
+                provider=provider_id,
+            )
+        except llm.LLMError as exc:
+            message = str(exc)
+            return self._sub_check(
+                route="local",
+                provider=provider_id,
+                label=provider_label,
+                base_url=base_url,
+                model=embed_model,
+                models=[],
+                missing=[embed_model] if embed_model else [],
+                message=message,
+                hint=hint,
+                reachable=False,
+            )
+        installed = set(models)
+        missing = [embed_model] if embed_model and embed_model not in installed else []
+        if missing:
+            message = (
+                f"{provider_label} answered, but the embedding model {embed_model!r} "
+                "is not in its model list."
+            )
+            hint = str(info["missing_hint"])
+        else:
+            message = (
+                f"{provider_label} answered and the embedding model {embed_model!r} "
+                "is available."
+            )
+            hint = f"{provider_label} is ready."
+        return self._sub_check(
+            route="local",
+            provider=provider_id,
+            label=provider_label,
+            base_url=base_url,
+            model=embed_model,
+            models=models,
+            missing=missing,
+            message=message,
+            hint=hint,
+            reachable=True,
+        )
+
+    def _test_hosted_models(self, config: dict) -> dict:
+        """Hosted answer endpoint plus the local embedding route, checked separately."""
+        target = providers.answer_target(config)
+        info = providers.hosted_get(str(target["provider"]))
+        hosted_provider = str(target["provider"])
+        hosted_label = str(target["label"])
+        model = str(target["model"])
+        base_url = str(target["base_url"])
+        api_key = str(target["api_key"])
+        timeout = min(6.0, float(config["request_timeout"]))
+        embedding = self._probe_local_embedding(config)
+
+        answer = {
+            "route": "hosted",
+            "ok": False,
+            "reachable": False,
+            "provider": hosted_provider,
+            "provider_label": hosted_label,
+            "base_url": base_url,
+            "model": model,
+            "models": [],
+            "missing": [model] if model else [],
+            "message": "",
+            "hint": str(info["missing_hint"]),
+        }
+        if not model:
+            answer.update(
+                missing=["(hosted answer model not set)"],
+                message=f"No hosted answer model is set for {hosted_label}.",
+                hint=str(info["answer_hint"]),
+            )
+        elif not base_url:
+            answer.update(
+                message=f"{hosted_label} has no base URL configured.",
+                hint=str(info["base_url_hint"]),
+            )
+        elif info.get("requires_api_key") and not api_key:
+            answer.update(
+                message=(
+                    f"{hosted_label} needs an API key before the hosted answer "
+                    "model can be checked."
+                ),
+                hint=str(info["key_hint"]),
+            )
+        else:
+            try:
+                hosted_models = llm.list_models(
+                    base_url,
+                    timeout=timeout,
+                    provider=hosted_provider,
+                    api_key=api_key,
+                )
+            except llm.LLMError as exc:
+                detail = str(exc)
+                unauthorized = any(
+                    code in detail for code in ("HTTP 401", "HTTP 403")
+                )
+                answer.update(
+                    reachable=False,
+                    message=detail,
+                    hint=str(
+                        info["key_hint"] if unauthorized else info["missing_hint"]
+                    ),
+                )
+            else:
+                installed = set(hosted_models)
+                missing = [model] if model not in installed else []
+                if missing:
+                    message = (
+                        f"{hosted_label} answered, but {model!r} is not in its "
+                        "model list."
+                    )
+                    hint = str(info["missing_hint"])
+                else:
+                    message = (
+                        f"{hosted_label} answered and the hosted answer model "
+                        f"{model!r} is available."
+                    )
+                    hint = f"{hosted_label} is ready for answers."
+                answer.update(
+                    ok=not missing,
+                    reachable=True,
+                    models=list(hosted_models),
+                    missing=missing,
+                    message=message,
+                    hint=hint,
+                )
+
+        missing_total = list(answer["missing"]) + list(embedding["missing"])
+        ok = bool(answer["ok"] and embedding["ok"])
+        reachable = bool(answer["reachable"] and embedding["reachable"])
+        if ok:
+            message = (
+                f"{hosted_label} answered and the hosted answer model is available; "
+                f"{embedding['provider_label']} answered and the local embedding "
+                "model is available."
+            )
+            hint = (
+                "Hosted answers are ready; text and page-image embeddings stay "
+                "on this machine."
+            )
+        else:
+            failing = [part for part in (answer, embedding) if not part["ok"]]
+            message = " ".join(
+                dict.fromkeys(str(part["message"]) for part in failing if part["message"])
+            )
+            hint = " ".join(
+                dict.fromkeys(str(part["hint"]) for part in failing if part["hint"])
+            )
+
+        if not answer["ok"] and not embedding["ok"]:
+            label = "Model setup"
+            shown_url = base_url or str(embedding["base_url"])
+        elif not embedding["ok"]:
+            label = str(embedding["provider_label"])
+            shown_url = str(embedding["base_url"])
+        else:
+            label = hosted_label
+            shown_url = base_url
+
+        models_out = list(
+            dict.fromkeys(list(answer["models"]) + list(embedding["models"]))
+        )
+        return {
+            "ok": ok,
+            "reachable": reachable,
+            "provider": hosted_provider,
+            "provider_label": label,
+            "provider_short": hosted_label,
+            "base_url": shown_url,
+            "answer_model": model,
+            "embed_model": embedding["model"],
+            "models": models_out,
+            "missing": missing_total,
+            "hint": hint,
+            "message": message,
+            "route": "hosted",
+            "answer": answer,
+            "embedding": embedding,
+        }
+
+    def test_models(self) -> dict:
+        """Check the configured routes and models, without a generation."""
+        config = settings.load()
+        route = str(config.get("answer_route") or "local").strip().lower()
+        if route == "hosted":
+            return self._test_hosted_models(config)
+        return self._test_local_models(config)
 
     def open_logs(self) -> dict:
         return {"path": logs.open_folder()}
@@ -378,6 +810,9 @@ class Api:
             self._documents = None
             self._search_index = None
             sessions = list(self._sessions.values())
+        invalidate = getattr(self._visual, "invalidate", None)
+        if callable(invalidate):
+            invalidate()
         index = None
         if sessions:
             try:
@@ -388,6 +823,8 @@ class Api:
             for session in sessions:
                 if hasattr(session, "index"):
                     session.index = index
+                if hasattr(session, "visual"):
+                    session.visual = self._visual
 
     def _save_upload(self, filename: str, data: bytes) -> Path:
         """Validate the bytes, save them under ``index/uploads`` and return the path.
@@ -424,12 +861,20 @@ class Api:
             raise ApiError(str(exc), status=400) from exc
 
         self._reload_library()
-        return {
+        return self._upload_payload(document, chunks, status)
+
+    def _upload_payload(self, document, chunks: int, status: str) -> dict:
+        """The result of an indexed upload, including page-image outcome when known."""
+        payload = {
             "id": document.doc_id,
             "pages": document.page_count,
             "chunks": chunks,
             "status": status,
         }
+        visual = getattr(self._visual, "last_visual", None)
+        if isinstance(visual, dict) and visual:
+            payload["visual"] = dict(visual)
+        return payload
 
     def _job_snapshot(self, job: dict) -> dict:
         return {
@@ -441,6 +886,9 @@ class Api:
             "total": job["total"],
             "percent": job["percent"],
             "cancelling": job["cancelling"],
+            "phases": {
+                name: dict(phase) for name, phase in job["phases"].items()
+            },
             "result": job["result"],
             "error": job["error"],
         }
@@ -486,6 +934,10 @@ class Api:
                     "total": 0,
                     "percent": 0,
                     "cancelling": False,
+                    "phases": {
+                        "text": _embedding_phase(),
+                        "image": _embedding_phase(),
+                    },
                     "result": None,
                     "error": None,
                 }
@@ -515,7 +967,7 @@ class Api:
         with self._job_lock:
             job = self._jobs.get(job_id)
             if job is None:
-                raise ApiError("no such upload job", status=404)
+                raise ApiError("no such job", status=404)
             return self._job_snapshot(job)
 
     def cancel_upload(self, job_id: str) -> dict:
@@ -525,13 +977,13 @@ class Api:
         with self._job_lock:
             job = self._jobs.get(job_id)
             if job is None:
-                raise ApiError("no such upload job", status=404)
+                raise ApiError("no such job", status=404)
             if job["state"] == "running":
                 job["cancelling"] = True
                 event = self._job_cancels.get(job_id)
                 if event is not None:
                     event.set()
-                log.info("upload job %s asked to cancel", job_id)
+                log.info("job %s asked to cancel", job_id)
             return self._job_snapshot(job)
 
     def _run_upload(
@@ -550,6 +1002,19 @@ class Api:
             with self._job_lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
+                    phases = job["phases"]
+                    state = changes.get("state")
+                    if state == "done":
+                        for phase in phases.values():
+                            if phase.get("state") == "skipped":
+                                continue
+                            phase["state"] = "done"
+                            phase["percent"] = 100
+                    elif state in ("error", "cancelled"):
+                        terminal = "failed" if state == "error" else "cancelled"
+                        for phase in phases.values():
+                            if phase["state"] == "running":
+                                phase["state"] = terminal
                     job.update(**changes)
                 self._job_cancels.pop(job_id, None)
 
@@ -563,12 +1028,43 @@ class Api:
                     job["percent"] = (
                         int(round(100 * int(done) / int(total))) if total else 0
                     )
+                    job["phases"]["text"] = _embedding_phase(
+                        "done" if total > 0 and done >= total else "running",
+                        done,
+                        total,
+                    )
+            if cancel.is_set():
+                raise UploadCancelled()
+
+        def visual_progress(done: int, total: int) -> None:
+            with self._job_lock:
+                job = self._jobs.get(job_id)
+                if job is not None:
+                    text = job["phases"]["text"]
+                    if text["state"] == "running" and text["done"] >= text["total"] > 0:
+                        text["state"] = "done"
+                    job["stage"] = "visual"
+                    job["done"] = int(done)
+                    job["total"] = int(total)
+                    job["percent"] = (
+                        int(round(100 * int(done) / int(total))) if total else 0
+                    )
+                    job["phases"]["image"] = _embedding_phase(
+                        "done" if total > 0 and done >= total else "running",
+                        done,
+                        total,
+                    )
             if cancel.is_set():
                 raise UploadCancelled()
 
         try:
             try:
-                document, chunks, status = self._add(target, progress=progress)
+                document, chunks, status = self._add(
+                    target,
+                    progress=progress,
+                    visual_progress=visual_progress,
+                    visual=self._visual,
+                )
             except UploadCancelled:
                 target.unlink(missing_ok=True)
                 log.info("upload job %s cancelled; saved copy removed", job_id)
@@ -605,12 +1101,23 @@ class Api:
                 return
 
             self._reload_library()
-            payload = {
-                "id": document.doc_id,
-                "pages": document.page_count,
-                "chunks": chunks,
-                "status": status,
-            }
+            visual = getattr(self._visual, "last_visual", None)
+            if isinstance(visual, dict) and visual.get("unavailable"):
+                # The PDF was added text-only because no vision interpreter is
+                # ready. Leave the image phase visibly skipped instead of
+                # letting finish() mark it done with zero encoded pages.
+                with self._job_lock:
+                    job = self._jobs.get(job_id)
+                    if job is not None:
+                        image = job["phases"]["image"]
+                        job["phases"]["image"] = {
+                            "state": "skipped",
+                            "done": 0,
+                            "total": int(image.get("total") or 0),
+                            "percent": 0,
+                            "message": str(visual.get("unavailable") or ""),
+                        }
+            payload = self._upload_payload(document, chunks, status)
             finish(
                 state="done",
                 stage="done",
@@ -625,15 +1132,188 @@ class Api:
                 released = True
                 self._upload_gate.release()
 
+    def start_rebuild(self, kind: str) -> dict:
+        """Start rebuilding the text or page-image index in the background."""
+        kind = str(kind or "").strip().lower()
+        if kind not in {"text", "visual"}:
+            raise ApiError("kind must be 'text' or 'visual'", status=400)
+        if not self._upload_gate.acquire(blocking=False):
+            raise ApiError(
+                "another index job is still running; wait for it to finish or cancel it",
+                status=409,
+            )
+        job_id: str | None = None
+        cancel = threading.Event()
+        try:
+            job_id = secrets.token_urlsafe(9)
+            with self._job_lock:
+                self._prune_jobs_locked()
+                image_state = "skipped" if kind == "text" else "pending"
+                text_state = "skipped" if kind == "visual" else "pending"
+                job = {
+                    "id": job_id,
+                    "name": "rebuild text index" if kind == "text" else "rebuild page-image index",
+                    "state": "running",
+                    "stage": "starting",
+                    "done": 0,
+                    "total": 0,
+                    "percent": 0,
+                    "cancelling": False,
+                    "phases": {
+                        "text": _embedding_phase(text_state),
+                        "image": _embedding_phase(image_state),
+                    },
+                    "result": None,
+                    "error": None,
+                }
+                self._jobs[job_id] = job
+                self._job_cancels[job_id] = cancel
+                snapshot = self._job_snapshot(job)
+            threading.Thread(
+                target=self._run_rebuild,
+                args=(job_id, kind, cancel),
+                daemon=True,
+                name=f"rebuild-{kind}",
+            ).start()
+            log.info("%s rebuild job %s started", kind, job_id)
+            return snapshot
+        except Exception:
+            if job_id is not None:
+                with self._job_lock:
+                    self._jobs.pop(job_id, None)
+                    self._job_cancels.pop(job_id, None)
+            self._upload_gate.release()
+            raise
+
+    def _run_rebuild(self, job_id: str, kind: str, cancel: threading.Event) -> None:
+        """Worker thread for a text or page-image rebuild."""
+        released = False
+        phase_key = "text" if kind == "text" else "image"
+
+        def finish(**changes) -> None:
+            nonlocal released
+            if not released:
+                released = True
+                self._upload_gate.release()
+            with self._job_lock:
+                job = self._jobs.get(job_id)
+                if job is not None:
+                    state = changes.get("state")
+                    phase = job["phases"][phase_key]
+                    if state == "done" or state == "cancelled":
+                        if state == "done":
+                            phase["state"] = "done"
+                            phase["percent"] = 100
+                        else:
+                            phase["state"] = "cancelled"
+                    elif state in ("error",):
+                        phase["state"] = "failed"
+                    job.update(**changes)
+                self._job_cancels.pop(job_id, None)
+
+        def progress(event: dict) -> None:
+            if cancel.is_set():
+                raise rebuild.RebuildCancelled("rebuild cancelled")
+            stage = str(event.get("stage") or kind)
+            done = int(event.get("done") or 0)
+            total = int(event.get("total") or 0)
+            percent = int(event.get("percent") or 0)
+            with self._job_lock:
+                job = self._jobs.get(job_id)
+                if job is not None:
+                    job["stage"] = stage
+                    job["done"] = done
+                    job["total"] = total
+                    job["percent"] = percent
+                    job["phases"][phase_key] = _embedding_phase(
+                        "done" if total > 0 and done >= total else "running",
+                        done,
+                        total,
+                    )
+            if cancel.is_set():
+                raise rebuild.RebuildCancelled("rebuild cancelled")
+
+        try:
+            try:
+                if kind == "text":
+                    result = rebuild.rebuild_text(
+                        progress=progress, cancel=cancel
+                    )
+                else:
+                    result = rebuild.rebuild_visual(
+                        progress=progress, cancel=cancel
+                    )
+            except rebuild.RebuildCancelled:
+                log.info("%s rebuild job %s cancelled", kind, job_id)
+                finish(state="cancelled", stage="cancelled", error=None)
+                return
+            except rebuild.RebuildError as exc:
+                log.warning("%s rebuild job %s failed: %s", kind, job_id, exc)
+                finish(state="error", stage="failed", error=str(exc))
+                return
+            except Exception as exc:
+                log.exception("%s rebuild job %s failed", kind, job_id)
+                finish(
+                    state="error",
+                    stage="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+                return
+            self._reload_library()
+            finish(
+                state="done",
+                stage="done",
+                done=1,
+                total=1,
+                percent=100,
+                result=result,
+            )
+            log.info("%s rebuild job %s done", kind, job_id)
+        finally:
+            if not released:
+                released = True
+                self._upload_gate.release()
+
+    def delete_index(self, kind: str) -> dict:
+        """Delete text chunks/vectors, page-image vectors, or the app HF cache."""
+        kind = str(kind or "").strip().lower()
+        if kind not in {"text", "visual", "cache"}:
+            raise ApiError("kind must be 'text', 'visual' or 'cache'", status=400)
+        if not self._upload_gate.acquire(blocking=False):
+            raise ApiError(
+                "an index job is running; wait for it to finish or cancel it first",
+                status=409,
+            )
+        try:
+            if kind == "text":
+                result = rebuild.delete_text_index()
+            elif kind == "visual":
+                result = rebuild.delete_visual_index()
+            else:
+                result = rebuild.delete_cache()
+        except rebuild.RebuildError as exc:
+            raise ApiError(str(exc), status=400) from exc
+        finally:
+            self._upload_gate.release()
+        if kind == "cache":
+            reset = getattr(self._visual, "reset", None)
+            if callable(reset):
+                reset()
+        else:
+            self._reload_library()
+        log.info("%s index deleted from Settings", kind)
+        return result
+
     def remove(self, doc_id: str) -> dict:
         """Remove a PDF added from the window; the bundled corpus is refused."""
         try:
             entry = library.read_registry().get(doc_id, {})
+            saved = library.entry_path(entry) if entry else None
             self._remove(doc_id)
         except library.LibraryError as exc:
             raise ApiError(str(exc), status=400) from exc
 
-        self._drop_upload(entry.get("path", ""))
+        self._drop_upload(str(saved) if saved is not None else entry.get("path", ""))
         self._reload_library()
         return {"id": doc_id, "removed": True}
 
@@ -671,6 +1351,8 @@ class Api:
                 session = self._session_factory(
                     doc_id=doc_id, index=self.search_index()
                 )
+                if hasattr(session, "visual"):
+                    session.visual = self._visual
                 self._sessions[key] = session
                 while len(self._sessions) > MAX_SESSIONS:
                     self._sessions.pop(next(iter(self._sessions)))
@@ -747,7 +1429,7 @@ def make_handler(
     origins: tuple[str, ...] = (),
 ):
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"capstone-rag/{SERVER_VERSION}"
+        server_version = f"pixelopdf/{SERVER_VERSION}"
         # HTTP/1.0 makes browsers ignore Transfer-Encoding: chunked, so the hex
         # chunk length leaked into the NDJSON body. The stream is chunked by
         # hand below, which requires 1.1.
@@ -861,6 +1543,14 @@ def make_handler(
                 if path == "/api/setup":
                     self._json(api.test_models())
                     return
+                if path == "/api/vision":
+                    refresh = (parse_qs(parsed.query).get("refresh") or [""])[0]
+                    self._json(
+                        api.vision_status(
+                            refresh=bool(refresh) and refresh.lower() not in {"0", "false", "no"}
+                        )
+                    )
+                    return
                 if path == "/api/upload/status":
                     job_id = (parse_qs(parsed.query).get("job") or [""])[0]
                     self._json(api.upload_status(job_id))
@@ -890,6 +1580,10 @@ def make_handler(
             except ApiError as exc:
                 self._json({"error": str(exc)}, status=exc.status)
                 return
+            except SearchError as exc:
+                log.warning("reading the index failed: %s", exc)
+                self._json({"error": str(exc)}, status=500)
+                return
 
             self._static(path)
 
@@ -911,6 +1605,8 @@ def make_handler(
                 "/api/test",
                 "/api/logs/open",
                 "/api/upload/cancel",
+                "/api/index/rebuild",
+                "/api/index/delete",
             }:
                 try:
                     payload = self._read_json()
@@ -920,6 +1616,10 @@ def make_handler(
                         self._json(api.test_models())
                     elif parsed.path == "/api/upload/cancel":
                         self._json(api.cancel_upload(str(payload.get("job") or "")))
+                    elif parsed.path == "/api/index/rebuild":
+                        self._json(api.start_rebuild(str(payload.get("kind") or "")))
+                    elif parsed.path == "/api/index/delete":
+                        self._json(api.delete_index(str(payload.get("kind") or "")))
                     else:
                         self._json(api.open_logs())
                 except ApiError as exc:

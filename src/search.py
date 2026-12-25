@@ -322,7 +322,8 @@ def load_index(
     vector_files = sorted(vector_root.glob("*.npz"))
     if not vector_files:
         raise SearchError(
-            f"no vectors in {vector_root}; run `python -m src.embed --build` first"
+            f"no vectors in {vector_root}; rebuild the text index from Settings or run "
+            "`pixeloPDF rebuild-text --force`"
         )
 
     matrices: list[np.ndarray] = []
@@ -333,7 +334,8 @@ def load_index(
         if index.doc_prefix != document_prefix(index.model):
             raise SearchError(
                 f"{vector_file.name} was embedded without the task prefix "
-                f"{index.model!r} expects; run `python -m src.embed --build`"
+                f"{index.model!r} expects; rebuild the text index from Settings or "
+                "run `pixeloPDF rebuild-text --force`"
             )
         models.add(index.model)
         chunk_file = chunk_root / f"{vector_file.stem}.jsonl"
@@ -346,7 +348,8 @@ def load_index(
         if missing:
             raise SearchError(
                 f"{vector_file.name} references {len(missing)} chunks not in "
-                f"{chunk_file.name}; run `python -m src.embed --build --force`"
+                f"{chunk_file.name}; rebuild the text index from Settings or run "
+                "`pixeloPDF rebuild-text --force`"
             )
         records.extend(by_id[chunk_id] for chunk_id in index.chunk_ids)
         matrices.append(index.vectors)
@@ -355,7 +358,8 @@ def load_index(
         raise SearchError(
             "vector files mix embedding models ("
             + ", ".join(sorted(models))
-            + "); rebuild with `python -m src.embed --build --force`"
+            + "); rebuild the text index from Settings or run "
+            "`pixeloPDF rebuild-text --force`"
         )
     return SearchIndex(np.vstack(matrices), records, model=next(iter(models)))
 
@@ -378,8 +382,8 @@ def _check_embedding_model(index: SearchIndex, model_name: str) -> None:
     if expected is not None and expected != model_name:
         raise SearchError(
             f"the saved vectors were built with {expected!r}, but the configured "
-            f"embedding model is {model_name!r}; restore embed_model or rebuild "
-            "with `python -m src.embed --build --force`"
+            f"embedding model is {model_name!r}; restore embed_model or rebuild the "
+            "text index from Settings or run `pixeloPDF rebuild-text --force`"
         )
 
 

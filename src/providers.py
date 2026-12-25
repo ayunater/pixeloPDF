@@ -10,6 +10,7 @@ and the API expose the same labels instead of scattering "LM Studio" strings.
 from __future__ import annotations
 
 DEFAULT_PROVIDER = "lmstudio"
+DEFAULT_HOSTED_PROVIDER = "ollama_cloud"
 
 PROVIDERS: dict[str, dict[str, object]] = {
     "lmstudio": {
@@ -152,13 +153,106 @@ PROVIDERS: dict[str, dict[str, object]] = {
 }
 
 
+# Hosted answer-only routes. Text embeddings and page-image embeddings stay
+# on this machine: these endpoints receive the answer prompt (retrieved pages
+# plus the question) and nothing else. Each route is OpenAI-compatible with a
+# Bearer API key; Ollama Cloud is chat-only, so its embedding calls are never
+# routed here.
+HOSTED_PROVIDERS: dict[str, dict[str, object]] = {
+    "ollama_cloud": {
+        "id": "ollama_cloud",
+        "label": "Ollama Cloud",
+        "short_label": "Ollama Cloud",
+        "base_url": "https://ollama.com/v1",
+        "requires_api_key": True,
+        "section_hint": "hosted answer-only API",
+        "test_title": "Ask Ollama Cloud which models are available",
+        "test_label": "Test Ollama Cloud",
+        "answer_hint": (
+            "An Ollama Cloud model id from https://ollama.com/api/tags "
+            "(for example gemma4:cloud). Ollama Cloud is chat-only, so the "
+            "embedding model above stays local."
+        ),
+        "base_url_hint": (
+            "Default https://ollama.com/v1. Create an API key at "
+            "https://ollama.com/settings/keys and paste it here; it is stored "
+            "only in this machine's settings.json or the environment."
+        ),
+        "key_hint": (
+            "Ollama Cloud needs an API key. Create one at "
+            "https://ollama.com/settings/keys, then paste it into the API key "
+            "field and save."
+        ),
+        "missing_hint": (
+            "Copy a chat model id from https://ollama.com/api/tags into the "
+            "hosted model field, save, then check again."
+        ),
+        "note": (
+            "Only the answer request goes to Ollama Cloud. Retrieved pages "
+            "and the question are sent in that prompt; text and page-image "
+            "embeddings stay on this machine."
+        ),
+        # Cloud models vary; leave reasoning_effort out so a strict deployment
+        # does not reject an unknown option.
+        "reasoning_effort": False,
+    },
+    "openai_compatible": {
+        "id": "openai_compatible",
+        "label": "OpenAI-compatible hosted API",
+        "short_label": "Hosted API",
+        "base_url": "",
+        "requires_api_key": False,
+        "section_hint": "any hosted OpenAI-compatible endpoint",
+        "test_title": "Ask the hosted endpoint which models are available",
+        "test_label": "Test hosted API",
+        "answer_hint": (
+            "The exact chat model id reported by the hosted endpoint's "
+            "/models list. The embedding model above stays local."
+        ),
+        "base_url_hint": (
+            "Base URL of the hosted OpenAI-compatible API, ending at /v1 or "
+            "the provider's prefix. Only answer calls use it."
+        ),
+        "key_hint": (
+            "Paste the API key if the endpoint requires Bearer "
+            "authentication, save, then check again."
+        ),
+        "missing_hint": (
+            "Use a model id the hosted endpoint lists, or load it in the "
+            "provider's dashboard, save, then check again."
+        ),
+        "note": (
+            "Only the answer request goes to this endpoint. Retrieved pages "
+            "and the question are sent in that prompt; text and page-image "
+            "embeddings stay on this machine."
+        ),
+        "reasoning_effort": False,
+    },
+}
+
+
 def ids() -> tuple[str, ...]:
     return tuple(PROVIDERS)
 
 
+def hosted_ids() -> tuple[str, ...]:
+    return tuple(HOSTED_PROVIDERS)
+
+
 def get(provider: str | None) -> dict[str, object]:
-    """Metadata for ``provider``, falling back to the default for old files."""
-    return PROVIDERS.get(str(provider or "").strip().lower(), PROVIDERS[DEFAULT_PROVIDER])
+    """Metadata for ``provider``, falling back to the default for old files.
+
+    Understands both local routes and hosted answer routes, so error text and
+    labels use the same lookup for either.
+    """
+    key = str(provider or "").strip().lower()
+    return PROVIDERS.get(key) or HOSTED_PROVIDERS.get(key) or PROVIDERS[DEFAULT_PROVIDER]
+
+
+def hosted_get(provider: str | None) -> dict[str, object]:
+    """Metadata for a hosted answer route, falling back to the default hosted one."""
+    key = str(provider or "").strip().lower()
+    return HOSTED_PROVIDERS.get(key) or HOSTED_PROVIDERS[DEFAULT_HOSTED_PROVIDER]
 
 
 def label(provider: str | None) -> str:
@@ -176,3 +270,45 @@ def supports_reasoning_effort(provider: str | None) -> bool:
 def choices() -> list[dict[str, object]]:
     """Provider metadata for the Settings page."""
     return [dict(PROVIDERS[key]) for key in ids()]
+
+
+def hosted_choices() -> list[dict[str, object]]:
+    """Hosted answer-route metadata for the Settings page."""
+    return [dict(HOSTED_PROVIDERS[key]) for key in hosted_ids()]
+
+
+def answer_target(config: dict) -> dict[str, object]:
+    """Where the answer call goes, from saved settings.
+
+    ``local`` uses the configured local provider and ``answer_model``.
+    ``hosted`` uses only the hosted fields: its own provider, base URL, model
+    and API key. Embedding endpoints are deliberately absent from this target;
+    they are always read from the local fields.
+    """
+    route = str(config.get("answer_route") or "local").strip().lower()
+    if route == "hosted":
+        provider_id = str(
+            config.get("hosted_provider") or DEFAULT_HOSTED_PROVIDER
+        ).strip().lower()
+        info = hosted_get(provider_id)
+        return {
+            "route": "hosted",
+            "provider": str(info["id"]),
+            "label": str(info["label"]),
+            "base_url": str(config.get("hosted_base_url") or "").strip().rstrip("/"),
+            "model": str(config.get("hosted_model") or "").strip(),
+            "api_key": str(config.get("hosted_api_key") or "").strip(),
+            "requires_api_key": bool(info.get("requires_api_key", False)),
+        }
+    provider_id = str(
+        config.get("provider") or DEFAULT_PROVIDER
+    ).strip().lower()
+    return {
+        "route": "local",
+        "provider": provider_id,
+        "label": label(provider_id),
+        "base_url": str(config.get("base_url") or "").strip().rstrip("/"),
+        "model": str(config.get("answer_model") or "").strip(),
+        "api_key": "",
+        "requires_api_key": False,
+    }

@@ -28,6 +28,7 @@ from src import llm, providers, settings
 from src.corpus import document_titles
 from src.llm import LLMError
 from src.pageimage import PageImageError, render_sources
+from src.retrieval import retrieve_pages
 from src.search import (
     SearchError,
     SearchHit,
@@ -270,6 +271,7 @@ def ask(
     on_text: Callable[[str], None] | None = None,
     hybrid: bool | None = None,
     titles: dict[str, str] | None = None,
+    visual=None,
 ) -> Answer:
     """Retrieve, prompt, and return the reply with the pages behind it.
 
@@ -281,9 +283,14 @@ def ask(
     for pronoun resolution only. ``on_text`` receives the reply as it is
     generated, for a live display; the returned ``Answer.text`` is complete.
     ``hybrid`` chooses cosine+BM25 ranking; None follows the saved setting.
+    ``visual`` is an optional ``VisualService``; when it has a page-image index
+    its MaxSim ranking is fused with the text ranking by reciprocal rank.
     """
     config = settings.load()
-    model = config["answer_model"]
+    # The answer route can be local or hosted; embeddings stay local and are
+    # not part of this target (see providers.answer_target).
+    target = providers.answer_target(config)
+    model = str(target["model"])
     profile = DETAILED_PROFILE if detailed else NORMAL_PROFILE
 
     if hits is None:
@@ -297,19 +304,45 @@ def ask(
             if not detailed
             else profile["sources"]
         )
-        hits = search_pages(
-            retrieval if retrieval is not None else question,
+        query = retrieval if retrieval is not None else question
+        text_hits = search_pages(
+            query,
             k=source_count,
             index=index,
             doc_id=doc_id,
             hybrid=hybrid,
         )
+        hits = text_hits
+        if visual is not None:
+            visual_index, visual_embedder = visual.search_components()
+            if visual_index is not None:
+                hits = retrieve_pages(
+                    query,
+                    k=source_count,
+                    text_hits=text_hits,
+                    visual=visual_index,
+                    visual_embedder=visual_embedder,
+                    index=index,
+                    doc_id=doc_id,
+                )
 
     if not hits:
         return Answer(question=question, text=NOT_FOUND, sources=[], model=model)
 
     if titles is None:
         titles = document_titles()
+    route = str(target["route"])
+    if not model:
+        if route == "hosted":
+            raise LLMError(
+                f"no hosted answer model is set for {target['label']}; choose one "
+                "in Settings -> Hosted answer"
+            )
+        raise LLMError("no answer model is set; choose one in Settings -> Answer model")
+    if route == "hosted" and not target["base_url"]:
+        raise LLMError(
+            f"{target['label']} has no base URL; set the hosted base URL in Settings"
+        )
     text = _reply_text(
         build_messages(
             question,
@@ -321,10 +354,11 @@ def ask(
         ),
         on_text=on_text,
         model=model,
-        base_url=config["base_url"],
-        provider=config.get("provider", providers.DEFAULT_PROVIDER),
+        base_url=str(target["base_url"]),
+        provider=str(target["provider"]),
         timeout=config["request_timeout"],
         options={"temperature": 0.1, "num_ctx": profile["num_ctx"]},
+        api_key=str(target["api_key"]),
     )
     cited: list[int] = []
     if is_refusal(text):
@@ -384,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
         print(piece, end="", flush=True)
 
     try:
+        from src.retrieval import VisualService
+
         answer = ask(
             question,
             k=args.k,
@@ -391,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
             doc_id=args.doc,
             on_text=show,
             hybrid=not args.no_hybrid,
+            visual=VisualService(),
         )
     except (SearchError, LLMError) as exc:
         print(f"error: {exc}", file=sys.stderr)

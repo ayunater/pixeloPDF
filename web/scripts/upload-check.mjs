@@ -6,7 +6,8 @@
 // BIG.pdf must be large enough that indexing takes a few embedding batches;
 // SMALL.pdf is a one-page text PDF. The check cancels BIG.pdf (expecting the
 // progress bar, a cancelled notice and no new document), then adds SMALL.pdf,
-// waits for it to complete and removes it again.
+// waits for it to complete and removes it again. The upload panel must name
+// both text embedding and image embedding instead of pages or a progress bar.
 //
 // Optional env: SHOT_URL, UPLOAD_SHOT=/path/to/progress.png
 import { chromium } from 'playwright'
@@ -43,25 +44,34 @@ await page.waitForSelector('.uploadprogress', { timeout: 15000 })
 await page
   .waitForFunction(
     () => {
-      const label = document.querySelector('.uploadprogresshead span')?.textContent || ''
-      const match = /^(\d+)%$/.exec(label.trim())
-      return match && Number(match[1]) >= 1
+      const text = document.querySelector('.embedphase[data-phase="text"]')
+      if (!text) return false
+      if (text.classList.contains('done')) return true
+      const state = text.querySelector('.embedphasestate')?.textContent || ''
+      return text.classList.contains('running') && /\d+%/.test(state)
     },
     undefined,
     { timeout: 60000 },
   )
-  .catch(() => problems.push('progress percentage never appeared'))
+  .catch(() => problems.push('text embedding progress never appeared'))
 
 const progress = {
   head: (await page.locator('.uploadprogresshead').innerText()).trim(),
   foot: (await page.locator('.uploadprogressfoot span').innerText()).trim(),
-  bar: await page.locator('.progressbar span').evaluate((el) => el.style.width),
+  phases: await page.locator('.embedphase').allInnerTexts(),
   button: (await page.locator('.cancelupload').innerText()).trim(),
 }
 console.log('progress |', JSON.stringify(progress))
-if (!/%/.test(progress.head)) problems.push('progress panel did not show a percentage')
-if (!/chunks embedded/.test(progress.foot)) problems.push('progress panel did not show chunk progress')
-if (!/^\d+(\.\d+)?%$/.test(progress.bar)) problems.push(`progress bar has no width (${progress.bar})`)
+const phaseText = progress.phases.join(' | ').replace(/\s+/g, ' ')
+if (progress.phases.length !== 2) problems.push(`expected two embedding phases, got ${progress.phases.length}`)
+if (!/Text embedding/.test(phaseText)) problems.push('upload panel did not name text embedding')
+if (!/Image embedding/.test(phaseText)) problems.push('upload panel did not name image embedding')
+if (!/text chunks embedded|page images embedded/.test(phaseText)) {
+  problems.push('upload panel did not show embedding counts')
+}
+if ((await page.locator('.progressbar').count()) !== 0) {
+  problems.push('upload panel still rendered a generic progress bar')
+}
 
 if (process.env.UPLOAD_SHOT) {
   await page.screenshot({ path: process.env.UPLOAD_SHOT })

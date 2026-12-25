@@ -71,12 +71,27 @@ def _timed_out(
     )
 
 
+def _headers(api_key: str | None = None, extra: dict | None = None) -> dict:
+    """JSON headers plus a Bearer token when a hosted route uses one."""
+    headers = dict(extra or {})
+    key = str(api_key or "").strip()
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
 def get_json(
-    url: str, timeout: float = 3.0, provider: str = providers.DEFAULT_PROVIDER
+    url: str,
+    timeout: float = 3.0,
+    provider: str = providers.DEFAULT_PROVIDER,
+    api_key: str = "",
 ) -> dict:
     """GET one JSON object, with the same error shape as the POST path."""
+    target = url
+    if str(api_key or "").strip():
+        target = urllib.request.Request(url, headers=_headers(api_key), method="GET")
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(target, timeout=timeout) as response:
             body = response.read()
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace").strip()
@@ -96,12 +111,13 @@ def post_json(
     payload: dict,
     timeout: float,
     provider: str = providers.DEFAULT_PROVIDER,
+    api_key: str = "",
 ) -> dict:
     body = json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers=_headers(api_key, {"Content-Type": "application/json"}),
         method="POST",
     )
     try:
@@ -122,7 +138,10 @@ def post_json(
 
 
 def list_models(
-    base_url: str, timeout: float = 3.0, provider: str = providers.DEFAULT_PROVIDER
+    base_url: str,
+    timeout: float = 3.0,
+    provider: str = providers.DEFAULT_PROVIDER,
+    api_key: str = "",
 ) -> list[str]:
     """The model ids the server exposes, for the Test and setup checks.
 
@@ -134,7 +153,7 @@ def list_models(
     human-readable style as the chat path, so the UI has one error shape.
     """
     url = f"{base_url.rstrip('/')}/models"
-    payload = get_json(url, timeout=timeout, provider=provider)
+    payload = get_json(url, timeout=timeout, provider=provider, api_key=api_key)
     items = payload.get("data", []) if isinstance(payload, dict) else payload
     names = []
     for item in items if isinstance(items, list) else []:
@@ -181,6 +200,7 @@ def chat(
     options: dict | None = None,
     think: bool = False,
     provider: str = providers.DEFAULT_PROVIDER,
+    api_key: str = "",
 ) -> str:
     """One non-streaming chat completion; returns the reply text only."""
     reply = post_json(
@@ -195,6 +215,7 @@ def chat(
         ),
         timeout,
         provider=provider,
+        api_key=api_key,
     )
     choices = reply.get("choices")
     message = choices[0].get("message") if isinstance(choices, list) and choices else None
@@ -213,6 +234,7 @@ def chat_stream(
     options: dict | None = None,
     think: bool = False,
     provider: str = providers.DEFAULT_PROVIDER,
+    api_key: str = "",
 ):
     """Yield reply text as it arrives, one piece at a time.
 
@@ -237,7 +259,9 @@ def chat_stream(
                 provider=provider,
             )
         ).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+        headers=_headers(
+            api_key, {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        ),
         method="POST",
     )
     try:

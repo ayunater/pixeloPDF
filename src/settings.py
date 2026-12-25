@@ -29,7 +29,9 @@ from dotenv import load_dotenv
 
 from src import paths
 
-# Values already exported in the shell win; .env only fills the gaps.
+# Values already exported in the shell win; .env only fills the gaps. A source
+# checkout may have one; an installed app has no project folder and this is a
+# harmless no-op, so nothing here depends on a checkout existing.
 load_dotenv(paths.project_root() / ".env", override=False)
 
 # Every key the app understands, with the value used before the user chooses.
@@ -41,22 +43,51 @@ DEFAULTS: dict[str, Any] = {
     "answer_model": "qwen3.5-4b",
     "top_k": 5,
     # Cosine + BM25 fusion with the repeated-term gate (docs/hybrid-ranking.md).
-    # `--no-hybrid` or CAPSTONE_RAG_HYBRID=0 restores the cosine-only ranking.
+    # `--no-hybrid` or PIXELOPDF_HYBRID=0 restores the cosine-only ranking.
     "hybrid": True,
     # Seconds; a 4B model on CPU can take a while for the first token.
     "request_timeout": 120,
+    # User-managed PyTorch/ColSmol interpreter for page-image encoding. Empty
+    # means discover a Python on this machine that has the vision packages.
+    "vision_python": "",
+    "vision_model": "vidore/colSmol-500M",
+    "vision_device": "auto",
+    # Hugging Face home for the image model. Empty uses the app-owned cache
+    # under %LOCALAPPDATA%\\pixelopdf\\cache\\huggingface; set it to a folder
+    # containing ``hub`` (or the hub folder itself) to reuse weights kept
+    # elsewhere. The vision worker reads that cache offline when the model is
+    # present.
+    "vision_cache": "",
+    # Answer model route: "local" uses the route above; "hosted" sends only the
+    # answer request (with retrieved pages as prompt) to a hosted endpoint.
+    # Text embeddings and page-image embeddings always stay on this machine.
+    "answer_route": "local",
+    "hosted_provider": "ollama_cloud",
+    "hosted_base_url": "https://ollama.com/v1",
+    "hosted_model": "",
+    "hosted_api_key": "",
 }
 
-# Environment variables are for development overrides, not for secrets: an API
-# key must never be written into this file, which is plain text and backed up.
+# Environment variables are for development overrides, not for secrets: a
+# hosted API key belongs in the user's environment or settings.json, never in
+# source control. PIXELOPDF_HOSTED_API_KEY wins over the saved value.
 ENV_KEYS: dict[str, str] = {
-    "provider": "CAPSTONE_RAG_PROVIDER",
-    "base_url": "CAPSTONE_RAG_BASE_URL",
-    "embed_model": "CAPSTONE_RAG_EMBED_MODEL",
-    "answer_model": "CAPSTONE_RAG_ANSWER_MODEL",
-    "top_k": "CAPSTONE_RAG_TOP_K",
-    "hybrid": "CAPSTONE_RAG_HYBRID",
-    "request_timeout": "CAPSTONE_RAG_REQUEST_TIMEOUT",
+    "provider": "PIXELOPDF_PROVIDER",
+    "base_url": "PIXELOPDF_BASE_URL",
+    "embed_model": "PIXELOPDF_EMBED_MODEL",
+    "answer_model": "PIXELOPDF_ANSWER_MODEL",
+    "top_k": "PIXELOPDF_TOP_K",
+    "hybrid": "PIXELOPDF_HYBRID",
+    "request_timeout": "PIXELOPDF_REQUEST_TIMEOUT",
+    "vision_python": "PIXELOPDF_VISION_PYTHON",
+    "vision_model": "PIXELOPDF_VISION_MODEL",
+    "vision_device": "PIXELOPDF_VISION_DEVICE",
+    "vision_cache": "PIXELOPDF_VISION_CACHE",
+    "answer_route": "PIXELOPDF_ANSWER_ROUTE",
+    "hosted_provider": "PIXELOPDF_HOSTED_PROVIDER",
+    "hosted_base_url": "PIXELOPDF_HOSTED_BASE_URL",
+    "hosted_model": "PIXELOPDF_HOSTED_MODEL",
+    "hosted_api_key": "PIXELOPDF_HOSTED_API_KEY",
 }
 
 _MISSING = object()

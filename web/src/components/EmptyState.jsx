@@ -46,7 +46,7 @@ export default function EmptyState({
         <div className="booterror">
           <strong>The Python API is not answering.</strong>
           <span>{error}</span>
-          <code>python -m src.server --no-static</code>
+          <span>Restart pixelopdf, or open the log folder from Settings to see why.</span>
         </div>
       )}
 
@@ -63,7 +63,7 @@ export default function EmptyState({
               className="docadd"
               onClick={onAddPdf}
               disabled={uploading}
-              title={uploading ? 'Indexing a PDF…' : 'Add your own PDF'}
+              title={uploading ? 'Embedding text and page images…' : 'Add your own PDF'}
               aria-label="Add your own PDF"
             >
               {uploading ? <span className="spinner" /> : <Icon name="plus" size={14} />}

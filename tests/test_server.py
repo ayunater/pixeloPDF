@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import tempfile
 import threading
 import time
@@ -14,9 +15,10 @@ from unittest import mock
 from urllib.parse import quote
 
 from src.answer import Answer, Source
-from src import llm, settings
+from src import llm, settings, vision_env
 from src.library import LibraryError
 from src.pageimage import PageImageError, render_page
+from src.search import SearchError
 from src.server import Api, ApiError, ClientGone, document_overview, serve
 from src.suggestions import Suggestion
 from tests.helpers import make_pdf
@@ -91,7 +93,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(
             json.loads(data),
-            {"ok": True, "app": "capstone-rag", "version": "0.2"},
+            {"ok": True, "app": "pixelopdf", "version": "0.2"},
         )
         # The packaged window is same-origin; a wildcard would let any page
         # in the user's browser call this API.
@@ -239,6 +241,150 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(payload["provider_label"], "Ollama")
         self.assertIn("Start Ollama", payload["hint"])
 
+    def test_settings_read_redacts_the_hosted_api_key(self) -> None:
+        config = {**settings.DEFAULTS, "hosted_api_key": "sk-secret"}
+        with mock.patch("src.server.settings.load", return_value=config), mock.patch.dict(
+            os.environ, {"PIXELOPDF_HOSTED_API_KEY": ""}, clear=False
+        ):
+            status, _, data = self.request("GET", "/api/settings")
+
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertEqual(payload["values"]["hosted_api_key"], "")
+        self.assertTrue(payload["hosted_api_key_set"])
+        self.assertFalse(payload["hosted_api_key_env"])
+        self.assertEqual(
+            [item["id"] for item in payload["hosted_providers"]],
+            ["ollama_cloud", "openai_compatible"],
+        )
+
+        with mock.patch(
+            "src.server.settings.load", return_value=dict(settings.DEFAULTS)
+        ), mock.patch.dict(
+            os.environ, {"PIXELOPDF_HOSTED_API_KEY": "sk-env"}, clear=False
+        ):
+            _, _, data = self.request("GET", "/api/settings")
+        payload = json.loads(data)
+        self.assertFalse(payload["hosted_api_key_set"])
+        self.assertTrue(payload["hosted_api_key_env"])
+
+    def test_settings_write_accepts_vision_and_hosted_answer_settings(self) -> None:
+        saved: dict = {}
+
+        def fake_save(changes):
+            saved.update(changes)
+
+        with mock.patch("src.server.settings.save", side_effect=fake_save) as save, \
+             mock.patch(
+                 "src.server.settings.load",
+                 side_effect=lambda: {**settings.DEFAULTS, **saved},
+             ), mock.patch(
+                 "src.server.vision_env.clear_probe_cache"
+             ) as clear, mock.patch("src.server.VisualService.reset") as reset:
+            status, _, data = self.request(
+                "POST",
+                "/api/settings",
+                {
+                    "changes": {
+                        "answer_route": "Hosted",
+                        "hosted_provider": "OpenAI_Compatible",
+                        "hosted_base_url": "https://api.example.test/v1/",
+                        "hosted_model": " gpt-x ",
+                        "hosted_api_key": "sk-test",
+                        "vision_python": ' "C:\\Tools\\py\\python.exe" ',
+                        "vision_model": "vidore/colSmol-500M",
+                        "vision_device": "XPU",
+                    }
+                },
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            saved,
+            {
+                "answer_route": "hosted",
+                "hosted_provider": "openai_compatible",
+                "hosted_base_url": "https://api.example.test/v1",
+                "hosted_model": "gpt-x",
+                "hosted_api_key": "sk-test",
+                "vision_python": "C:\\Tools\\py\\python.exe",
+                "vision_model": "vidore/colSmol-500M",
+                "vision_device": "xpu",
+            },
+        )
+        save.assert_called_once()
+        reset.assert_called_once()
+        clear.assert_called_once()
+        self.assertEqual(json.loads(data)["values"]["hosted_api_key"], "")
+
+    def test_settings_write_allows_clearing_the_vision_python_model_and_key(self) -> None:
+        saved: dict = {}
+
+        def fake_save(changes):
+            saved.update(changes)
+
+        with mock.patch("src.server.settings.save", side_effect=fake_save), mock.patch(
+            "src.server.settings.load",
+            side_effect=lambda: {**settings.DEFAULTS, **saved},
+        ), mock.patch("src.server.vision_env.clear_probe_cache") as clear:
+            status, _, _ = self.request(
+                "POST",
+                "/api/settings",
+                {
+                    "changes": {
+                        "vision_python": "",
+                        "hosted_model": "",
+                        "hosted_api_key": "",
+                    }
+                },
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            saved,
+            {"vision_python": "", "hosted_model": "", "hosted_api_key": ""},
+        )
+        clear.assert_called_once()
+
+    def test_vision_setting_change_resets_the_visual_service(self) -> None:
+        calls: list[str] = []
+        visual = SimpleNamespace(
+            reset=lambda: calls.append("reset"),
+            invalidate=lambda: calls.append("invalidate"),
+        )
+        api = Api(overview=lambda: [], load=lambda: None, visual=visual)
+        with mock.patch("src.server.settings.save"), mock.patch(
+            "src.server.settings.load", return_value=dict(settings.DEFAULTS)
+        ), mock.patch(
+            "src.server.vision_env.clear_probe_cache",
+            side_effect=lambda: calls.append("cleared"),
+        ):
+            api.write_settings({"vision_device": "cpu"})
+            self.assertEqual(calls, ["reset"])
+            calls.clear()
+            api.write_settings({"vision_python": ""})
+            self.assertEqual(calls, ["reset", "cleared"])
+            calls.clear()
+            api.write_settings({"top_k": 4})
+            self.assertEqual(calls, [])
+
+    def test_settings_write_rejects_bad_vision_and_hosted_values(self) -> None:
+        cases = [
+            {"vision_device": "tpu"},
+            {"answer_route": "cloud"},
+            {"hosted_provider": "lmstudio"},
+            {"hosted_base_url": "not a url"},
+            {"hosted_api_key": "x" * 501},
+            {"vision_model": ""},
+        ]
+        with mock.patch("src.server.settings.save") as save:
+            for changes in cases:
+                with self.subTest(changes=changes):
+                    status, _, _ = self.request(
+                        "POST", "/api/settings", {"changes": changes}
+                    )
+                    self.assertEqual(status, 400)
+        save.assert_not_called()
+
     def test_settings_write_rejects_bad_keys_and_types(self) -> None:
         cases = [
             ({"topk": 3}, 400),  # a typo must not be written and ignored
@@ -340,14 +486,170 @@ class ServerTest(unittest.TestCase):
         )
         self.assertIn("Start the LM Studio local server", payload["hint"])
 
+    def hosted_config(self, **changes) -> dict:
+        return {
+            **settings.DEFAULTS,
+            "answer_route": "hosted",
+            "hosted_provider": "ollama_cloud",
+            "hosted_base_url": "https://ollama.com/v1",
+            "hosted_model": "gemma4:cloud",
+            "hosted_api_key": "sk-cloud",
+            "provider": "ollama",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "answer_model": "qwen3.5:4b",
+            "embed_model": "nomic-embed-text",
+            **changes,
+        }
+
+    def test_setup_probe_checks_hosted_answer_and_local_embeddings_separately(self) -> None:
+        calls: list[tuple[str, str]] = []
+
+        def list_models(base_url, **kwargs):
+            calls.append((base_url, str(kwargs.get("provider"))))
+            if kwargs.get("provider") == "ollama_cloud":
+                self.assertEqual(base_url, "https://ollama.com/v1")
+                self.assertEqual(kwargs.get("api_key"), "sk-cloud")
+                return ["gemma4:cloud", "other:cloud"]
+            self.assertEqual(kwargs.get("provider"), "ollama")
+            self.assertNotIn("api_key", kwargs)
+            return ["nomic-embed-text", "qwen3.5:4b"]
+
+        with mock.patch(
+            "src.server.settings.load", return_value=self.hosted_config()
+        ), mock.patch("src.server.llm.list_models", side_effect=list_models):
+            status, _, data = self.request("GET", "/api/setup")
+
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["reachable"])
+        self.assertEqual(payload["route"], "hosted")
+        self.assertEqual(payload["provider"], "ollama_cloud")
+        self.assertEqual(payload["provider_label"], "Ollama Cloud")
+        self.assertEqual(payload["answer_model"], "gemma4:cloud")
+        self.assertEqual(payload["embed_model"], "nomic-embed-text")
+        self.assertEqual(payload["missing"], [])
+        self.assertTrue(payload["answer"]["ok"])
+        self.assertTrue(payload["embedding"]["ok"])
+        self.assertIn("Hosted answers are ready", payload["hint"])
+        self.assertEqual(
+            calls,
+            [
+                ("http://127.0.0.1:11434/v1", "ollama"),
+                ("https://ollama.com/v1", "ollama_cloud"),
+            ],
+        )
+
+    def test_setup_probe_hosted_missing_key_and_model_never_call_the_hosted_api(self) -> None:
+        def list_models(base_url, **kwargs):
+            if kwargs.get("provider") == "ollama_cloud":
+                self.fail("hosted API must not be called without a key or model")
+            return ["nomic-embed-text"]
+
+        for changes, fragment, hint_fragment in (
+            ({"hosted_api_key": ""}, "needs an API key", "settings/keys"),
+            ({"hosted_model": ""}, "No hosted answer model is set", "ollama.com/api/tags"),
+        ):
+            with self.subTest(changes=changes):
+                with mock.patch(
+                    "src.server.settings.load",
+                    return_value=self.hosted_config(**changes),
+                ), mock.patch("src.server.llm.list_models", side_effect=list_models):
+                    status, _, data = self.request("GET", "/api/setup")
+                self.assertEqual(status, 200)
+                payload = json.loads(data)
+                self.assertFalse(payload["ok"])
+                self.assertFalse(payload["answer"]["ok"])
+                self.assertFalse(payload["answer"]["reachable"])
+                self.assertIn(fragment, payload["message"])
+                self.assertIn(fragment, payload["answer"]["message"])
+                self.assertIn(hint_fragment, payload["answer"]["hint"])
+                self.assertTrue(payload["embedding"]["ok"])
+
+    def test_setup_probe_hosted_unauthorized_points_at_the_api_key(self) -> None:
+        def list_models(base_url, **kwargs):
+            if kwargs.get("provider") == "ollama_cloud":
+                raise llm.LLMUnavailable(
+                    "Ollama Cloud rejected the API key (HTTP 401 Unauthorized)"
+                )
+            return ["nomic-embed-text"]
+
+        with mock.patch(
+            "src.server.settings.load", return_value=self.hosted_config()
+        ), mock.patch("src.server.llm.list_models", side_effect=list_models):
+            status, _, data = self.request("GET", "/api/setup")
+
+        self.assertEqual(status, 200)
+        payload = json.loads(data)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["route"], "hosted")
+        self.assertIn("HTTP 401", payload["message"])
+        self.assertIn("API key", payload["answer"]["hint"])
+        self.assertFalse(payload["answer"]["ok"])
+        self.assertTrue(payload["embedding"]["ok"])
+
+    def test_vision_endpoint_reports_status_and_forces_a_refresh(self) -> None:
+        attempts = [{"python": "C:/py/python.exe", "ok": False, "missing": ["torch"]}]
+        info = {
+            "ok": True,
+            "python": "C:/py/python.exe",
+            "versions": {"torch": "2.16.0+xpu"},
+            "devices": {"xpu": True},
+        }
+        hardware = {
+            "plan": "xpu",
+            "cpu": "Fake CPU",
+            "gpus": [{"name": "Intel Arc"}],
+            "url": vision_env.PYTORCH_SELECTOR_URL,
+        }
+        config = {
+            **settings.DEFAULTS,
+            "vision_python": "C:/py/python.exe",
+            "vision_model": "vidore/colSmol-500M",
+            "vision_device": "xpu",
+        }
+        with mock.patch("src.server.settings.load", return_value=config), mock.patch(
+            "src.server.vision_env.select_interpreter",
+            return_value=("C:/py/python.exe", info, attempts),
+        ) as select, mock.patch(
+            "src.server.vision_env.hardware_info", return_value=hardware
+        ), mock.patch(
+            "src.server.vision_env.compatibility",
+            return_value={"level": "ok", "message": "ready"},
+        ) as compat, mock.patch(
+            "src.server.vision_env.index_status",
+            return_value={"present": False},
+        ) as index:
+            status, _, data = self.request("GET", "/api/vision")
+            self.assertEqual(status, 200)
+            payload = json.loads(data)
+            self.assertTrue(payload["available"])
+            self.assertEqual(payload["configured_python"], "C:/py/python.exe")
+            self.assertEqual(payload["python"], "C:/py/python.exe")
+            self.assertEqual(payload["interpreter"], info)
+            self.assertEqual(payload["attempts"], attempts)
+            self.assertEqual(payload["model"], "vidore/colSmol-500M")
+            self.assertEqual(payload["device"], "xpu")
+            self.assertEqual(payload["hardware"]["plan"], "xpu")
+            self.assertEqual(payload["hardware"]["gpus"], [{"name": "Intel Arc"}])
+            self.assertEqual(payload["compatibility"], {"level": "ok", "message": "ready"})
+            self.assertEqual(payload["index"], {"present": False})
+            select.assert_called_once_with("C:/py/python.exe", refresh=False)
+            index.assert_called_once_with("vidore/colSmol-500M")
+            compat.assert_called_once()
+
+            status, _, _ = self.request("GET", "/api/vision?refresh=1")
+            self.assertEqual(status, 200)
+            self.assertTrue(select.call_args.kwargs["refresh"])
+
     def test_log_folder_endpoint_returns_the_path(self) -> None:
         with mock.patch(
-            "src.server.logs.open_folder", return_value="C:/logs/capstone-rag"
+            "src.server.logs.open_folder", return_value="C:/logs/pixelopdf"
         ):
             status, _, data = self.request("POST", "/api/logs/open", {})
 
         self.assertEqual(status, 200)
-        self.assertEqual(json.loads(data), {"path": "C:/logs/capstone-rag"})
+        self.assertEqual(json.loads(data), {"path": "C:/logs/pixelopdf"})
 
     # -- ask -------------------------------------------------------------
 
@@ -412,7 +714,7 @@ class ServerTest(unittest.TestCase):
         )
         self.assertEqual(
             api.health(),
-            {"ok": True, "app": "capstone-rag", "version": "0.2"},
+            {"ok": True, "app": "pixelopdf", "version": "0.2"},
         )
         api._overview.assert_not_called()
         api._load.assert_not_called()
@@ -488,7 +790,7 @@ class ServerTest(unittest.TestCase):
 
     # -- upload ----------------------------------------------------------
 
-    def upload_server(self, add):
+    def upload_server(self, add, **api_kwargs):
         uploads = tempfile.TemporaryDirectory()
         self.addCleanup(uploads.cleanup)
         api = Api(
@@ -497,6 +799,7 @@ class ServerTest(unittest.TestCase):
             add=add,
             uploads=lambda: Path(uploads.name),
             load=lambda: SimpleNamespace(),
+            **api_kwargs,
         )
         httpd = serve(api, port=0, static_dir=None)
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -553,7 +856,7 @@ class ServerTest(unittest.TestCase):
     def test_upload_saves_the_pdf_then_indexes_that_copy(self) -> None:
         seen: list[Path] = []
 
-        def add(path: Path, progress=None):
+        def add(path: Path, progress=None, visual_progress=None, visual=None):
             seen.append(Path(path))
             return SimpleNamespace(doc_id="my-paper", page_count=4), 9, "built"
 
@@ -585,7 +888,7 @@ class ServerTest(unittest.TestCase):
         release = threading.Event()
         started = threading.Event()
 
-        def add(path: Path, progress=None):
+        def add(path: Path, progress=None, visual_progress=None, visual=None):
             progress(1, 4)
             started.set()
             self.assertTrue(release.wait(5))
@@ -604,7 +907,14 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(snapshot["state"], "running")
         self.assertEqual(snapshot["stage"], "embedding")
         self.assertEqual(
-            (snapshot["done"], snapshot["total"], snapshot["percent"]), (1,4,25)
+            (snapshot["done"], snapshot["total"], snapshot["percent"]), (1, 4, 25)
+        )
+        self.assertEqual(
+            snapshot["phases"],
+            {
+                "text": {"state": "running", "done": 1, "total": 4, "percent": 25},
+                "image": {"state": "pending", "done": 0, "total": 0, "percent": 0},
+            },
         )
 
         # Only one job may index at a time.
@@ -628,7 +938,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.wait_upload(port, payload["job"])["state"], "done")
 
     def test_cancel_stops_indexing_and_removes_the_saved_copy(self) -> None:
-        def add(path: Path, progress=None):
+        def add(path: Path, progress=None, visual_progress=None, visual=None):
             for done in range(1, 201):
                 progress(done, 200)
                 time.sleep(0.02)
@@ -655,6 +965,7 @@ class ServerTest(unittest.TestCase):
 
         final = self.wait_upload(port, job, timeout=5)
         self.assertEqual(final["state"], "cancelled")
+        self.assertEqual(final["phases"]["text"]["state"], "cancelled")
         self.assertIsNone(final["result"])
         self.assertEqual(list(uploads.iterdir()), [])
 
@@ -664,10 +975,142 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(again["state"], "cancelled")
         status, missing = self.post_json(port, "/api/upload/cancel", {"job": "nope"})
         self.assertEqual(status, 404)
-        self.assertIn("no such upload job", missing["error"])
+        self.assertIn("no such job", missing["error"])
+
+    def test_upload_reports_visual_progress_and_shares_the_visual_service(self) -> None:
+        started = threading.Event()
+        release = threading.Event()
+        seen: dict = {}
+
+        class Visual:
+            def invalidate(self):
+                seen["invalidations"] = seen.get("invalidations", 0) + 1
+
+        visual = Visual()
+
+        def add(path, progress=None, visual_progress=None, visual=None):
+            seen["visual"] = visual
+            progress(2, 2)
+            visual_progress(0, 3)
+            visual_progress(1, 3)
+            started.set()
+            self.assertTrue(release.wait(5))
+            visual_progress(3, 3)
+            return SimpleNamespace(doc_id="my-paper", page_count=3), 2, "built"
+
+        port, _ = self.upload_server(add, visual=visual)
+        status, payload = self.post_upload(port, "paper.pdf", b"%PDF-1.7\nx\n")
+        self.assertEqual(status, 202)
+        self.assertTrue(started.wait(5))
+        status, snapshot = self.get_json(port, f"/api/upload/status?job={payload['job']}")
+        self.assertEqual(status, 200)
+        self.assertEqual(snapshot["stage"], "visual")
+        self.assertEqual(
+            (snapshot["done"], snapshot["total"], snapshot["percent"]), (1, 3, 33)
+        )
+        # Text finished before the image stage began; the image phase is live.
+        self.assertEqual(
+            snapshot["phases"],
+            {
+                "text": {"state": "done", "done": 2, "total": 2, "percent": 100},
+                "image": {"state": "running", "done": 1, "total": 3, "percent": 33},
+            },
+        )
+
+        release.set()
+        final = self.wait_upload(port, payload["job"])
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(
+            final["phases"],
+            {
+                "text": {"state": "done", "done": 2, "total": 2, "percent": 100},
+                "image": {"state": "done", "done": 3, "total": 3, "percent": 100},
+            },
+        )
+        self.assertIs(seen["visual"], visual)
+        self.assertGreaterEqual(seen.get("invalidations", 0), 1)
+
+    def test_upload_without_vision_marks_the_image_phase_skipped(self) -> None:
+        summary = {
+            "model": None,
+            "pages": 0,
+            "built": 0,
+            "skipped": 2,
+            "dim": 0,
+            "unavailable": "page-image retrieval needs PyTorch",
+        }
+
+        class UnavailableVisual:
+            last_visual = None
+
+            def invalidate(self):
+                pass
+
+            def reset(self):
+                pass
+
+        visual = UnavailableVisual()
+
+        def add(path, progress=None, visual_progress=None, visual=None):
+            progress(2, 2)
+            visual.last_visual = dict(summary)
+            return SimpleNamespace(doc_id="text-only", page_count=2), 2, "built"
+
+        port, _ = self.upload_server(add, visual=visual)
+        status, payload = self.post_upload(port, "paper.pdf", b"%PDF-1.7\nx\n")
+        self.assertEqual(status, 202)
+        final = self.wait_upload(port, payload["job"])
+        self.assertEqual(final["state"], "done")
+        self.assertEqual(final["stage"], "done")
+        self.assertEqual(
+            final["phases"],
+            {
+                "text": {"state": "done", "done": 2, "total": 2, "percent": 100},
+                "image": {
+                    "state": "skipped",
+                    "done": 0,
+                    "total": 0,
+                    "percent": 0,
+                    "message": "page-image retrieval needs PyTorch",
+                },
+            },
+        )
+        self.assertEqual(
+            final["result"],
+            {
+                "id": "text-only",
+                "pages": 2,
+                "chunks": 2,
+                "status": "built",
+                "visual": summary,
+            },
+        )
+
+    def test_sessions_receive_the_shared_visual_service(self) -> None:
+        class VisualSession(FakeSession):
+            def __init__(self, doc_id=None, index=None) -> None:
+                super().__init__(doc_id=doc_id, index=index)
+                self.visual = None
+
+        visual = SimpleNamespace(invalidate=lambda: None)
+        api = Api(
+            session_factory=VisualSession,
+            overview=lambda: [],
+            visual=visual,
+            load=lambda: SimpleNamespace(),
+        )
+        session = api.session("one", None)
+        self.assertIs(session.visual, visual)
+        api._reload_library()
+        self.assertIs(session.visual, visual)
+
+    def test_overview_does_not_swallow_an_unreadable_index(self) -> None:
+        with mock.patch("src.server.load_index", side_effect=SearchError("broken index")):
+            with self.assertRaises(SearchError):
+                document_overview()
 
     def test_upload_refuses_a_non_pdf_and_removes_a_failed_copy(self) -> None:
-        def add(path: Path, progress=None):
+        def add(path: Path, progress=None, visual_progress=None, visual=None):
             raise LibraryError("no extractable text")
 
         port, uploads = self.upload_server(add)

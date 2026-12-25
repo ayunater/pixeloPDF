@@ -72,7 +72,7 @@ export default function Nav({
           className="navadd"
           onClick={onAddPdf}
           disabled={uploading}
-          title={uploading ? 'Indexing a PDF…' : 'Add a PDF'}
+          title={uploading ? 'Embedding text and page images…' : 'Add a PDF'}
           aria-label="Add a PDF"
         >
           {uploading ? <span className="spinner" /> : <Icon name="plus" size={13} />}

@@ -6,7 +6,7 @@
 //
 // The entry id is the session id. Saving the same conversation again replaces
 // its entry instead of adding a second one, so a three-turn chat is one row.
-const KEY = 'capstone-rag.history'
+const KEY = 'pixelopdf.history'
 const MAX = 20
 
 function read() {

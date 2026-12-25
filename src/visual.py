@@ -45,7 +45,7 @@ dtype follows it (bf16 on xpu, bf16/fp16 on cuda, fp32 on cpu). ``--device``
 and ``--dtype`` override that.
 
 Indexing is therefore an offline, resumable job
-(``scripts/build_visual_index.py``): a page is written to its own file, so a
+(``src.rebuild`` and Settings -> Page-image retrieval): a page is written to its own file, so a
 killed run continues where it stopped. The builder can pass several rendered
 pages per encoder call (``--batch-size``, default 2); a batch of 2 measured
 13.9 s/page on CPU fp32 on 16 Dec against 12.4 s/page for one page, so
@@ -60,18 +60,27 @@ a block matmul.
 from __future__ import annotations
 
 import argparse
+import atexit
 import json
+import logging
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from src import paths
+from src import paths, settings, vision_env
 from src.loader import doc_id_for, file_sha256
 from src.pageimage import PageImageError, render_page
+
+log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = "vidore/colSmol-500M"
 DEFAULT_DPI = 120
@@ -86,6 +95,10 @@ BLOCK_PAGES = 128
 
 class VisualError(Exception):
     """No usable image index, or a page that cannot be encoded."""
+
+
+class VisualUnavailable(VisualError):
+    """The optional vision runtime is not installed in this environment."""
 
 
 def _check_matrix(value: np.ndarray, what: str) -> np.ndarray:
@@ -114,6 +127,30 @@ def max_sim(query: np.ndarray, page: np.ndarray) -> float:
 
 DEVICE_CHOICES = ("auto", "xpu", "cuda", "cpu")
 DTYPE_CHOICES = ("auto", "float32", "float16", "bfloat16")
+_XPU_ADAPTER_DLLS = ("ur_adapter_level_zero.dll", "ur_adapter_level_zero_v2.dll")
+
+
+def _add_frozen_runtime_to_path() -> None:
+    """Let the bundled XPU runtime find its dynamically loaded adapters.
+
+    PyInstaller's onedir app puts torch's runtime DLLs in ``_internal``
+    (``paths.resource_root()``), not in ``<prefix>/Library/bin``. torch's own
+    Windows startup adds ``<prefix>/Library/bin`` to ``PATH`` so Unified Runtime
+    can find ``ur_adapter_level_zero.dll`` by name; in the frozen app that
+    directory does not exist, so ``torch.xpu.is_available()`` silently returned
+    False and page-image encoding fell back to CPU. Prepend the bundle folder,
+    just as torch does for a source checkout.
+    """
+    if not getattr(sys, "frozen", False):
+        return
+    root = paths.resource_root()
+    if not any((root / name).is_file() for name in _XPU_ADAPTER_DLLS):
+        return
+    entries = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
+    target = os.path.normcase(os.path.normpath(str(root)))
+    if any(os.path.normcase(os.path.normpath(entry)) == target for entry in entries):
+        return
+    os.environ["PATH"] = os.pathsep.join([str(root), *entries])
 
 
 def _device_available(torch, name: str) -> bool:
@@ -154,7 +191,8 @@ def resolve_runtime(torch, device: str = "auto", dtype: str = "auto") -> tuple[s
             raise VisualError(
                 f"device {wanted_device!r} was requested but torch "
                 f"{getattr(torch, '__version__', '?')} cannot use it; install "
-                "the matching torch build with scripts/setup-vision.bat or use --device cpu"
+                "the matching PyTorch build for this interpreter (see Settings -> "
+                "Page-image retrieval) or use --device cpu"
             )
         resolved_device = wanted_device
 
@@ -193,15 +231,35 @@ def _as_array(item) -> np.ndarray:
     return array
 
 
-class ColSmolEmbedder:
-    """The real encoder: torch on auto-selected XPU/CUDA/CPU, loaded on first use.
+class _WorkerGone(Exception):
+    """The inventory worker process exited or broke the protocol."""
 
-    torch and sentence-transformers are imported here rather than at module
-    import so the text pipeline, the tests and an install that never builds the
-    image index do not need the ~2.7 GB of extra packages. ``device="auto"``
-    prefers XPU, then CUDA, then CPU; ``dtype="auto"`` is bf16 on GPU and fp32
-    on CPU. Measured on the development laptop's XPU: 0.46-0.90 s/page for
-    ColSmol-500M against 11.6-13.3 s/page on CPU fp32.
+
+_LIVE_EMBEDDERS: set = set()
+
+
+def _close_live_embedders() -> None:
+    for embedder in list(_LIVE_EMBEDDERS):
+        try:
+            embedder.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_live_embedders)
+
+
+class ColSmolEmbedder:
+    """ColSmol encoder run as a worker process under a user-managed Python.
+
+    The frozen app no longer bundles PyTorch or the ColSmol weights, and its
+    own bundled Python cannot import the user's torch in-process. Instead an
+    interpreter chosen in Settings (``vision_python``; auto-detected when empty)
+    runs ``src/vision_worker.py`` with JSON lines on stdin/stdout, and vectors
+    come back in a temporary ``.npz``. Nothing heavy is imported or spawned at
+    construction: the worker starts lazily on ``load()``/first encode and is
+    shared by all calls to this embedder. ``python`` and ``worker_script`` are
+    injectable for tests.
     """
 
     def __init__(
@@ -210,51 +268,358 @@ class ColSmolEmbedder:
         *,
         device: str = "auto",
         dtype: str = "auto",
+        python: str | None = None,
+        worker_script: str | Path | None = None,
     ) -> None:
         self.model_name = model_name
         self.device = str(device or "auto").strip().lower()
         self.dtype = str(dtype or "auto").strip().lower()
+        self._requested_device = self.device
+        self._requested_dtype = self.dtype
+        self.python = python
+        self._worker_script = Path(worker_script) if worker_script is not None else None
         self._model = None
+        self._process: subprocess.Popen | None = None
+        self._python_path = ""
+        self._stderr_lines: deque[str] = deque(maxlen=40)
+        self._stderr_lock = threading.Lock()
+        self._stderr_thread: threading.Thread | None = None
+        self._lock = threading.RLock()
+        _LIVE_EMBEDDERS.add(self)
+
+    # -- process lifecycle -------------------------------------------------
+
+    def _script_path(self) -> Path:
+        return self._worker_script if self._worker_script is not None else paths.vision_worker()
+
+    def _choose_python(self) -> str:
+        if self.python is not None:
+            candidate = Path(str(self.python)).expanduser()
+            if not candidate.is_file():
+                raise VisualUnavailable(
+                    vision_env.unavailable_message(
+                        [
+                            {
+                                "python": str(candidate),
+                                "ok": False,
+                                "error": f"interpreter not found: {candidate}",
+                            }
+                        ],
+                        configured=str(self.python),
+                    )
+                )
+            return str(candidate)
+
+        configured = str(settings.get("vision_python", "") or "").strip()
+        if configured:
+            candidate = Path(configured).expanduser()
+            if not candidate.is_file():
+                raise VisualUnavailable(
+                    vision_env.unavailable_message(
+                        [
+                            {
+                                "python": str(candidate),
+                                "ok": False,
+                                "error": f"interpreter not found: {candidate}",
+                            }
+                        ],
+                        configured=configured,
+                    )
+                )
+            return str(candidate)
+
+        selected, _info, attempts = vision_env.select_interpreter("", refresh=False)
+        if selected is None:
+            raise VisualUnavailable(
+                vision_env.unavailable_message(attempts, configured=configured)
+            )
+        return selected
+
+    def _stderr_tail(self) -> str:
+        with self._stderr_lock:
+            lines = [line for line in self._stderr_lines if line]
+        return " | ".join(lines[-6:])[-600:]
+
+    def _drain_stderr(self, process: subprocess.Popen) -> None:
+        try:
+            stream = process.stderr
+            if stream is None:
+                return
+            for line in stream:
+                text = str(line).rstrip()
+                if not text:
+                    continue
+                with self._stderr_lock:
+                    self._stderr_lines.append(text)
+        except Exception:
+            pass
+
+    def _start_worker(self) -> None:
+        script = self._script_path()
+        if not script.is_file():
+            raise VisualUnavailable(
+                f"the vision worker script is missing at {script}; reinstall the app "
+                "or run from the project checkout"
+            )
+        python = self._choose_python()
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONUNBUFFERED"] = "1"
+        try:
+            process = subprocess.Popen(
+                [python, "-u", str(script)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+                creationflags=int(getattr(subprocess, "CREATE_NO_WINDOW", 0)),
+            )
+        except OSError as exc:
+            raise VisualUnavailable(
+                vision_env.unavailable_message(
+                    [
+                        {
+                            "python": python,
+                            "ok": False,
+                            "error": f"cannot start interpreter: {exc}",
+                        }
+                    ],
+                    configured=python if self.python else "",
+                )
+            ) from exc
+        self._process = process
+        self._python_path = python
+        self._stderr_lines.clear()
+        self._stderr_thread = threading.Thread(
+            target=self._drain_stderr, args=(process,), daemon=True, name="vision-stderr"
+        )
+        self._stderr_thread.start()
+
+    def _stop_worker(self) -> None:
+        process = self._process
+        self._process = None
+        self._model = None
+        if process is None:
+            return
+        try:
+            if process.stdin is not None and not process.stdin.closed:
+                if process.poll() is None:
+                    process.stdin.write('{"op":"shutdown"}\n')
+                    process.stdin.flush()
+                process.stdin.close()
+        except Exception:
+            pass
+        try:
+            process.wait(timeout=3)
+        except Exception:
+            try:
+                process.kill()
+                process.wait(timeout=2)
+            except Exception:
+                pass
+        for stream in (process.stdout, process.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+        thread = self._stderr_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1)
+        self._stderr_thread = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop_worker()
+        _LIVE_EMBEDDERS.discard(self)
+
+    def _request(self, payload: dict) -> dict:
+        process = self._process
+        if process is None or process.poll() is not None:
+            raise _WorkerGone(
+                "the vision worker is not running"
+                + (f" ({self._stderr_tail()})" if self._stderr_tail() else "")
+            )
+        try:
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            process.stdin.flush()
+        except (OSError, ValueError) as exc:
+            raise _WorkerGone(f"cannot write to the vision worker: {exc}") from exc
+        try:
+            line = process.stdout.readline()
+        except (OSError, ValueError) as exc:
+            raise _WorkerGone(f"cannot read from the vision worker: {exc}") from exc
+        if not line:
+            code = process.poll()
+            tail = self._stderr_tail()
+            self._stop_worker()
+            raise _WorkerGone(
+                f"the vision worker exited (code {code})"
+                + (f": {tail}" if tail else "")
+            )
+        try:
+            reply = json.loads(line)
+        except json.JSONDecodeError as exc:
+            tail = self._stderr_tail()
+            raise _WorkerGone(
+                f"the vision worker wrote something that is not JSON: {exc}"
+                + (f" ({tail})" if tail else "")
+            ) from exc
+        if not isinstance(reply, dict):
+            raise _WorkerGone("the vision worker returned a non-object reply")
+        return reply
+
+    def _check(self, response: dict) -> dict:
+        if response.get("ok"):
+            return response
+        error = str(response.get("error") or "the vision worker failed")
+        if response.get("code") == "unavailable":
+            raise VisualUnavailable(
+                vision_env.unavailable_message(
+                    [{"python": self._python_path or "python", "ok": False, "error": error}],
+                    configured=str(self.python or settings.get("vision_python", "") or ""),
+                )
+            )
+        raise VisualError(error)
+
+    def _hf_cache(self) -> dict:
+        """The cache home and offline choice for this embedder's image model."""
+        cache = vision_env.resolve_vision_cache(self.model_name)
+        if cache.get("error") and not cache.get("exists"):
+            raise VisualUnavailable(
+                f"{cache['error']} Use Settings -> Page-image retrieval to fix the cache folder."
+            )
+        return cache
+
+    def _hf_home(self) -> str:
+        return str(self._hf_cache()["path"])
+
+    def _hf_offline(self) -> bool:
+        return bool(self._hf_cache()["offline"])
+
+    # -- protocol ----------------------------------------------------------
 
     def load(self):
-        if self._model is None:
+        with self._lock:
+            if (
+                self._model is not None
+                and self._process is not None
+                and self._process.poll() is None
+            ):
+                return self._model
+            self._stop_worker()
+            self._start_worker()
             try:
-                import torch
-                from sentence_transformers import MultiVectorEncoder
-            except ImportError as exc:  # pragma: no cover - install-dependent
-                raise VisualError(
-                    "page-image retrieval needs torch and "
-                    "sentence-transformers[image]; run scripts/setup-vision.bat once"
-                ) from exc
-            device, dtype = resolve_runtime(torch, self.device, self.dtype)
-            try:
-                model = MultiVectorEncoder(
-                    self.model_name,
-                    device=device,
-                    model_kwargs={"dtype": getattr(torch, dtype)},
+                cache = self._hf_cache()
+                response = self._request(
+                    {
+                        "op": "load",
+                        "model": self.model_name,
+                        "device": self._requested_device,
+                        "dtype": self._requested_dtype,
+                        "hf_home": str(cache["path"]),
+                        "hf_offline": bool(cache["offline"]),
+                    }
                 )
-            except Exception as exc:  # model download/load failure
-                raise VisualError(
-                    f"cannot load {self.model_name!r} on {device} ({dtype}): {exc}"
+                self._check(response)
+            except _WorkerGone as exc:
+                tail = self._stderr_tail()
+                self._stop_worker()
+                detail = str(exc) if not tail or tail in str(exc) else f"{exc} ({tail})"
+                raise VisualUnavailable(
+                    vision_env.unavailable_message(
+                        [
+                            {
+                                "python": self._python_path or "python",
+                                "ok": False,
+                                "error": detail,
+                            }
+                        ],
+                        configured=str(self.python or settings.get("vision_python", "") or ""),
+                    )
                 ) from exc
-            self.device = device
-            self.dtype = dtype
-            self._model = model
-        return self._model
+            except (VisualUnavailable, VisualError):
+                self._stop_worker()
+                raise
+            self.device = str(response.get("device") or self.device)
+            self.dtype = str(response.get("dtype") or self.dtype)
+            self._model = self._process
+            log.info(
+                "page-image encoder worker ready: python=%s device=%s dtype=%s",
+                self._python_path,
+                self.device,
+                self.dtype,
+            )
+            return self._model
 
     def _load(self):
         return self.load()
 
+    def _encode(self, kind: str, field_name: str, items: list[str]) -> list[np.ndarray]:
+        values = [str(item) for item in items]
+        if not values:
+            return []
+        with self._lock:
+            self.load()
+            directory = Path(tempfile.mkdtemp(prefix="pixelo-vision-"))
+            output = directory / "vectors.npz"
+            try:
+                try:
+                    cache = self._hf_cache()
+                    response = self._request(
+                        {
+                            "op": "encode",
+                            "kind": kind,
+                            field_name: values,
+                            "model": self.model_name,
+                            "device": self._requested_device,
+                            "dtype": self._requested_dtype,
+                            "hf_home": str(cache["path"]),
+                            "hf_offline": bool(cache["offline"]),
+                            "out": str(output),
+                        }
+                    )
+                    self._check(response)
+                except _WorkerGone as exc:
+                    self._stop_worker()
+                    raise VisualError(f"the vision worker stopped: {exc}") from exc
+                except (VisualUnavailable, VisualError):
+                    if self._process is not None and self._process.poll() is not None:
+                        self._stop_worker()
+                    raise
+                count = int(response.get("count") or 0)
+                if count != len(values):
+                    raise VisualError(
+                        f"the vision worker returned {count} arrays for {len(values)} inputs"
+                    )
+                try:
+                    with np.load(output, allow_pickle=False) as data:
+                        arrays = [
+                            np.asarray(data[str(index)], dtype=np.float32)
+                            for index in range(count)
+                        ]
+                except (OSError, ValueError, KeyError) as exc:
+                    raise VisualError(
+                        f"cannot read vectors returned by the vision worker: {exc}"
+                    ) from exc
+            finally:
+                shutil.rmtree(directory, ignore_errors=True)
+            result: list[np.ndarray] = []
+            for array in arrays:
+                result.append(_as_array(array))
+            return result
+
     def encode_query(self, texts) -> list[np.ndarray]:
-        model = self.load()
-        return [_as_array(item) for item in model.encode_query(list(texts))]
+        return self._encode("query", "texts", list(texts))
 
     def encode_document(self, images) -> list[np.ndarray]:
-        model = self.load()
-        return [
-            _as_array(item)
-            for item in model.encode_document([str(image) for image in images])
-        ]
+        return self._encode("document", "images", list(images))
 
 
 @dataclass(frozen=True)
@@ -348,8 +713,8 @@ class VisualIndex:
         directory = Path(root) if root is not None else paths.visual_dir()
         if not directory.is_dir():
             raise VisualError(
-                f"no page-image index in {directory}; build it with "
-                "`python scripts/build_visual_index.py`"
+                f"no page-image index in {directory}; rebuild it from Settings -> "
+                "Page-image retrieval (or run `pixeloPDF rebuild-visual --force`)"
             )
 
         documents: list[VisualDocument] = []
@@ -396,8 +761,9 @@ class VisualIndex:
                 )
         if not documents:
             raise VisualError(
-                f"{directory} has no built document; build it with "
-                "`python scripts/build_visual_index.py`"
+                f"{directory} has no built document; rebuild the page-image index "
+                "from Settings -> Page-image retrieval (or run "
+                "`pixeloPDF rebuild-visual --force`)"
             )
         return cls(documents, directory)
 
@@ -521,23 +887,25 @@ def build_document(
     encoder = embedder if embedder is not None else ColSmolEmbedder()
     model = getattr(encoder, "model_name", DEFAULT_MODEL)
 
+    existing_dim = 0
     if meta_file.is_file():
         try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            existing = json.loads(meta_file.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise VisualError(f"cannot read {meta_file}: {exc}") from exc
-        if meta.get("format") != FORMAT:
+        if existing.get("format") != FORMAT:
             raise VisualError(f"{meta_file} is an older format; rebuild with --force")
+        existing_dim = int(existing.get("dim", 0) or 0)
         if not force:
-            if meta.get("sha256") != sha256:
+            if existing.get("sha256") != sha256:
                 raise VisualError(
                     f"{path.name} changed since the page images were built; "
                     "rebuild with --force"
                 )
-            if meta.get("model") != model or int(meta.get("dpi", 0)) != dpi:
+            if existing.get("model") != model or int(existing.get("dpi", 0)) != dpi:
                 raise VisualError(
-                    f"{identifier} was built with {meta.get('model')!r} at "
-                    f"{meta.get('dpi')} DPI; rebuild with --force"
+                    f"{identifier} was built with {existing.get('model')!r} at "
+                    f"{existing.get('dpi')} DPI; rebuild with --force"
                 )
 
     meta = {
@@ -547,14 +915,16 @@ def build_document(
         "model": model,
         "dpi": dpi,
         "pages": len(wanted),
-        "dim": 0,
+        "dim": existing_dim,
     }
     _write_json(meta_file, meta)
 
     started = time.perf_counter()
     built = 0
     skipped = 0
-    dim = 0
+    # A resume where every page already exists must not reset the recorded
+    # vector width to zero; the files are unchanged even though none was encoded.
+    dim = existing_dim
     stopped = False
     batch: list[tuple[int, Path]] = []
 
@@ -630,6 +1000,7 @@ def build_document(
 
     return {
         "doc_id": identifier,
+        "model": model,
         "pages": len(wanted),
         "built": built,
         "skipped": skipped,

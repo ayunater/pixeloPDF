@@ -207,8 +207,10 @@ def document_path(doc_id: str) -> Path:
         raise PageImageError(f"cannot read the library registry: {exc}") from exc
 
     for key, entry in registry.items():
-        candidate = Path(entry.get("path", ""))
-        if (key == doc_id or doc_id_for(candidate) == doc_id) and candidate.is_file():
+        candidate = library.entry_path(entry)
+        if candidate is not None and (
+            key == doc_id or doc_id_for(candidate) == doc_id
+        ):
             return candidate
 
     raise PageImageError(

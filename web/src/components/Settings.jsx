@@ -1,10 +1,23 @@
 import { useEffect, useState } from 'react'
-import { fetchSettings, openLogs, saveSettings, testModels } from '../api'
+import {
+  cancelUpload,
+  deleteIndex,
+  fetchSettings,
+  fetchVision,
+  openLogs,
+  saveSettings,
+  startRebuild,
+  testModels,
+  waitForJob,
+} from '../api'
+import { Command } from './Copy'
 import { Icon } from './Icons'
 
 // Every model-route key can be changed from the window. Changing the embedding
 // model is safe but explicit: search refuses vectors built with another model
-// until `python -m src.embed --build --force` rebuilds the text index.
+// until the text index is rebuilt (the button below, or `pixeloPDF
+// rebuild-text --force`). Changing the page-image model likewise needs a
+// page-image index rebuild.
 const EDITABLE = [
   'provider',
   'answer_model',
@@ -13,6 +26,15 @@ const EDITABLE = [
   'hybrid',
   'base_url',
   'request_timeout',
+  'vision_python',
+  'vision_model',
+  'vision_device',
+  'vision_cache',
+  'answer_route',
+  'hosted_provider',
+  'hosted_base_url',
+  'hosted_model',
+  'hosted_api_key',
 ]
 
 const FALLBACK_PROVIDER = {
@@ -30,8 +52,26 @@ const FALLBACK_PROVIDER = {
   note: 'All model calls go to the local OpenAI-compatible server.',
 }
 
+const FALLBACK_HOSTED = {
+  id: 'ollama_cloud',
+  label: 'Ollama Cloud',
+  base_url: 'https://ollama.com/v1',
+  requires_api_key: true,
+  answer_hint: 'Use an Ollama Cloud model id from https://ollama.com/api/tags.',
+  base_url_hint: 'Base URL of the hosted OpenAI-compatible API.',
+  key_hint: 'Paste an API key for this hosted route.',
+  note: 'Only the answer prompt goes to the hosted route; embeddings stay local.',
+}
+
+const VISION_DEVICES = [
+  ['auto', 'Auto (prefer GPU)'],
+  ['xpu', 'Intel GPU (XPU)'],
+  ['cuda', 'NVIDIA GPU (CUDA)'],
+  ['cpu', 'CPU only'],
+]
+
 function pick(values) {
-  return Object.fromEntries(EDITABLE.map((key) => [key, values[key]]))
+  return Object.fromEntries(EDITABLE.map((key) => [key, values[key] ?? '']))
 }
 
 function providerInfo(data, id) {
@@ -39,9 +79,31 @@ function providerInfo(data, id) {
   return list.find((item) => item.id === id) || list[0] || FALLBACK_PROVIDER
 }
 
+function hostedProviderInfo(data, id) {
+  const list = data?.hosted_providers || []
+  return list.find((item) => item.id === id) || list[0] || FALLBACK_HOSTED
+}
+
+function gpuNames(hardware) {
+  return (hardware?.gpus || [])
+    .map((gpu) => gpu?.name)
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(', ')
+}
+
 export default function Settings() {
   const [data, setData] = useState(null)
   const [form, setForm] = useState(null)
+  const [vision, setVision] = useState(null)
+  const [visionBusy, setVisionBusy] = useState(false)
+  const [visionError, setVisionError] = useState('')
+  const [job, setJob] = useState(null)
+  const [jobBusy, setJobBusy] = useState(false)
+  const [jobNote, setJobNote] = useState('')
+  const [deleting, setDeleting] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState('')
+  const [clearKey, setClearKey] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [test, setTest] = useState(null)
@@ -58,6 +120,13 @@ export default function Settings() {
       })
       .catch((failure) => {
         if (live) setError(String(failure.message || failure))
+      })
+    fetchVision()
+      .then((payload) => {
+        if (live) setVision(payload)
+      })
+      .catch((failure) => {
+        if (live) setVisionError(String(failure.message || failure))
       })
     return () => {
       live = false
@@ -94,10 +163,22 @@ export default function Settings() {
   }
 
   const info = providerInfo(data, form.provider)
+  const hosted = hostedProviderInfo(data, form.hosted_provider)
+  const hostedRoute = form.answer_route === 'hosted'
+  const commands = data.commands || {
+    text: 'pixeloPDF rebuild-text --force',
+    visual: 'pixeloPDF rebuild-visual --force',
+  }
 
   const changed = Object.fromEntries(
-    EDITABLE.filter((key) => form[key] !== data.values[key]).map((key) => [key, form[key]]),
+    EDITABLE.filter(
+      (key) => key !== 'hosted_api_key' && form[key] !== data.values[key],
+    ).map((key) => [key, form[key]]),
   )
+  const newKey = Boolean(form.hosted_api_key)
+  const clearingKey = clearKey && data.hosted_api_key_set
+  if (newKey) changed.hosted_api_key = form.hosted_api_key
+  else if (clearingKey) changed.hosted_api_key = ''
   const dirty = Object.keys(changed).length > 0
 
   const update = (key, value) => setForm((current) => ({ ...current, [key]: value }))
@@ -129,6 +210,22 @@ export default function Settings() {
     })
   }
 
+  const updateHostedProvider = (id) => {
+    setTest(null)
+    setForm((current) => {
+      const previous = hostedProviderInfo(data, current.hosted_provider)
+      const next = hostedProviderInfo(data, id)
+      const merged = { ...current, hosted_provider: id }
+      if (
+        next.base_url &&
+        (!current.hosted_base_url || current.hosted_base_url === previous.base_url)
+      ) {
+        merged.hosted_base_url = next.base_url
+      }
+      return merged
+    })
+  }
+
   const save = async (event) => {
     event.preventDefault()
     if (!dirty || saving) return
@@ -139,12 +236,51 @@ export default function Settings() {
       const next = await saveSettings(changed)
       setData(next)
       setForm(pick(next.values))
+      setClearKey(false)
       setTest(null)
-      setNote(
-        changed.embed_model !== undefined
-          ? 'Saved. Rebuild the text index with `python -m src.embed --build --force` before asking questions with the new embedding model.'
-          : 'Saved. Changes apply to the next question; no restart is needed.',
-      )
+      const notes = []
+      if (changed.embed_model !== undefined) {
+        notes.push(
+          `Rebuild the text index with the Rebuild text index button below (or run: ${commands.text}) before asking questions with the new embedding model.`,
+        )
+      }
+      if (changed.vision_model !== undefined) {
+        notes.push(
+          `The image model changed: existing page-image vectors are incompatible until you rebuild the page-image index with the Rebuild page-image index button below (or run: ${commands.visual}).`,
+        )
+      }
+      if (changed.vision_python !== undefined) {
+        notes.push('The page-image interpreter path was updated.')
+      }
+      if (changed.vision_cache !== undefined) {
+        notes.push(
+          'The image-model cache folder was updated; check whether the selected model is present below.',
+        )
+      }
+      if (changed.answer_route !== undefined) {
+        notes.push(
+          changed.answer_route === 'hosted'
+            ? 'Answers will use the hosted route; text and page-image embeddings still run on this machine.'
+            : 'Answers will use the local model route on this machine.',
+        )
+      }
+      if (newKey) notes.push('The hosted API key was saved and will not be shown again.')
+      if (clearingKey) notes.push('The saved hosted API key was cleared.')
+      notes.push('Changes apply to the next question; no restart is needed.')
+      setNote(notes.join(' '))
+      if (
+        changed.vision_python !== undefined ||
+        changed.vision_model !== undefined ||
+        changed.vision_device !== undefined ||
+        changed.vision_cache !== undefined
+      ) {
+        fetchVision()
+          .then((payload) => {
+            setVision(payload)
+            setVisionError('')
+          })
+          .catch((failure) => setVisionError(String(failure.message || failure)))
+      }
     } catch (failure) {
       setError(String(failure.message || failure))
     } finally {
@@ -166,6 +302,97 @@ export default function Settings() {
     }
   }
 
+  const checkVision = async () => {
+    if (visionBusy) return
+    setVisionBusy(true)
+    setVisionError('')
+    try {
+      setVision(await fetchVision(true))
+    } catch (failure) {
+      setVisionError(String(failure.message || failure))
+    } finally {
+      setVisionBusy(false)
+    }
+  }
+
+  const refreshSettings = async () => {
+    const next = await fetchSettings()
+    setData(next)
+    setForm(pick(next.values))
+  }
+
+  const runRebuild = async (kind) => {
+    if (jobBusy) return
+    setJobBusy(true)
+    setJobNote('')
+    setError('')
+    setConfirmDelete('')
+    try {
+      const started = await startRebuild(kind)
+      setJob(started)
+      const result = await waitForJob(started, (snapshot) => setJob(snapshot))
+      setJob(null)
+      const skipped = [...(result.skipped || []), ...(result.failed || [])]
+      const summary =
+        kind === 'text'
+          ? `Text index rebuilt: ${result.summary?.files ?? 0} document(s), ${result.summary?.chunks ?? 0} chunk(s) embedded with ${result.model}.`
+          : `Page-image index rebuilt: ${result.documents?.length ?? 0} document(s), ${result.pages ?? 0} page(s) with ${result.model}.`
+      const detail = skipped.length
+        ? ` Skipped ${skipped.length}: ${skipped
+            .slice(0, 2)
+            .map((item) => `${item.doc_id || item.path} (${item.reason})`)
+            .join('; ')}`
+        : ''
+      setJobNote(summary + detail)
+      await refreshSettings()
+      setVision(await fetchVision())
+      setVisionError('')
+    } catch (failure) {
+      if (failure.cancelled) setJobNote('Rebuild cancelled; the previous index was kept.')
+      else setError(String(failure.message || failure))
+    } finally {
+      setJobBusy(false)
+      setJob(null)
+    }
+  }
+
+  const stopRebuild = async () => {
+    if (!job?.job) return
+    try {
+      setJob(await cancelUpload(job.job))
+    } catch (failure) {
+      setError(String(failure.message || failure))
+    }
+  }
+
+  const runDelete = async (kind) => {
+    if (deleting || jobBusy) return
+    setDeleting(kind)
+    setJobNote('')
+    setError('')
+    setConfirmDelete('')
+    try {
+      const result = await deleteIndex(kind)
+      const label =
+        kind === 'text'
+          ? 'text chunks and vectors'
+          : kind === 'visual'
+            ? 'page-image vectors'
+            : 'app-owned image-model cache'
+      const mb = result.freed_bytes
+        ? ` (${(result.freed_bytes / (1024 * 1024)).toFixed(1)} MB freed)`
+        : ''
+      setJobNote(`Deleted ${label}${mb}.`)
+      setVision(await fetchVision())
+      setVisionError('')
+      if (kind !== 'cache') await refreshSettings()
+    } catch (failure) {
+      setError(String(failure.message || failure))
+    } finally {
+      setDeleting('')
+    }
+  }
+
   const showLogs = async () => {
     setError('')
     try {
@@ -182,9 +409,10 @@ export default function Settings() {
         <div>
           <h1>Settings</h1>
           <p>
-            The answer model, retrieval depth and local model route. Everything runs through a
-            server on this machine; nothing is sent to a cloud API. Saved values live in
-            settings.json and are read again for every question.
+            The answer model, retrieval depth, page-image encoder and answer route. Text and
+            page-image embeddings always run on this machine. With hosted answers, only the answer
+            prompt (retrieved pages plus your question) is sent to the hosted API. Saved values
+            live in settings.json and are read again for every question.
           </p>
         </div>
         <button
@@ -192,10 +420,18 @@ export default function Settings() {
           className="primary"
           onClick={runTest}
           disabled={testing}
-          title={info.test_title}
+          title={
+            hostedRoute
+              ? 'Check the hosted answer route and the local embedding server'
+              : info.test_title
+          }
         >
           {testing ? <span className="spinner light" /> : <Icon name="settings" size={16} />}
-          {testing ? 'Testing…' : info.test_label}
+          {testing
+            ? 'Testing…'
+            : hostedRoute
+              ? 'Test routes'
+              : info.test_label}
         </button>
       </header>
 
@@ -207,13 +443,28 @@ export default function Settings() {
       )}
 
       {note && <p className="settingsnote">{note}</p>}
+      {jobNote && <p className="settingsnote">{jobNote}</p>}
 
       {test && (
         <div className={`testbox${test.ok ? ' ok' : ' bad'}`}>
           <strong>{test.message}</strong>
+          {test.answer && test.embedding && (
+            <>
+              <span>
+                Answer ({test.answer.route === 'hosted' ? 'hosted' : 'local'} ·{' '}
+                {test.answer.provider_label}):{' '}
+                {test.answer.ok ? `ready · ${test.answer.model}` : test.answer.message}
+              </span>
+              <span>
+                Embeddings (local · {test.embedding.provider_label}):{' '}
+                {test.embedding.ok ? `ready · ${test.embedding.model}` : test.embedding.message}
+              </span>
+            </>
+          )}
           {test.base_url && (
             <span>
-              {test.base_url} · installed: {test.models.length ? test.models.join(', ') : 'none'}
+              {test.base_url} · installed:{' '}
+              {test.models.length ? test.models.join(', ') : 'none'}
             </span>
           )}
           {test.hint && <span>{test.hint}</span>}
@@ -223,8 +474,145 @@ export default function Settings() {
       <form className="settingsform" onSubmit={save}>
         <section className="docsection">
           <div className="docsectionhead">
-            <h2>Model route</h2>
-            <span>local OpenAI-compatible server</span>
+            <h2>Answer route</h2>
+            <span>where answers are generated</span>
+          </div>
+          <label className="field">
+            <span>Answer model runs</span>
+            <select
+              value={hostedRoute ? 'hosted' : 'local'}
+              onChange={(event) => {
+                setTest(null)
+                update('answer_route', event.target.value)
+              }}
+            >
+              <option value="local">On this machine (local server)</option>
+              <option value="hosted">Hosted API (answer only)</option>
+            </select>
+            <small>
+              Embeddings never use the hosted route. Hosted sends only the answer prompt (retrieved
+              pages and your question) to the hosted endpoint; text and page-image embeddings stay
+              on this machine.
+            </small>
+          </label>
+        </section>
+
+        <section className="docsection">
+          <div className="docsectionhead">
+            <h2>Answer model</h2>
+            <span>{hostedRoute ? 'hosted answer-only endpoint' : 'used for the reply only'}</span>
+          </div>
+          {hostedRoute ? (
+            <>
+              <label className="field">
+                <span>Hosted provider</span>
+                <select
+                  value={form.hosted_provider}
+                  onChange={(event) => updateHostedProvider(event.target.value)}
+                >
+                  {(data.hosted_providers || []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <small>{hosted.note}</small>
+              </label>
+              <label className="field">
+                <span>Hosted base URL</span>
+                <input
+                  type="url"
+                  value={form.hosted_base_url}
+                  onChange={(event) => update('hosted_base_url', event.target.value)}
+                  spellCheck={false}
+                />
+                <small>{hosted.base_url_hint}</small>
+              </label>
+              <label className="field">
+                <span>Hosted model name</span>
+                <input
+                  type="text"
+                  value={form.hosted_model}
+                  onChange={(event) => update('hosted_model', event.target.value)}
+                  placeholder="gemma4:cloud"
+                  spellCheck={false}
+                />
+                <small>{hosted.answer_hint}</small>
+              </label>
+              <label className="field">
+                <span>API key</span>
+                <input
+                  type="password"
+                  value={form.hosted_api_key}
+                  onChange={(event) => {
+                    setClearKey(false)
+                    update('hosted_api_key', event.target.value)
+                  }}
+                  placeholder={
+                    data.hosted_api_key_set
+                      ? 'Saved on this machine — leave blank to keep'
+                      : 'Paste the API key'
+                  }
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <small>
+                  {hosted.key_hint}{' '}
+                  {data.hosted_api_key_env
+                    ? 'PIXELOPDF_HOSTED_API_KEY is set in the environment and overrides this field.'
+                    : data.hosted_api_key_set
+                      ? 'A key is saved on this machine and is never shown again. Saving a new value replaces it.'
+                      : 'The key is stored in settings.json under your user data folder.'}
+                </small>
+              </label>
+              {(data.hosted_api_key_set || clearKey) && !data.hosted_api_key_env && (
+                <div className="visionactions">
+                  {clearKey ? (
+                    <>
+                      <span className="muted">The saved key will be cleared when you save.</span>
+                      <button
+                        type="button"
+                        className="askdoc"
+                        onClick={() => setClearKey(false)}
+                      >
+                        Keep saved key
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="askdoc"
+                      onClick={() => {
+                        setClearKey(true)
+                        update('hosted_api_key', '')
+                      }}
+                    >
+                      Clear saved key
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <label className="field">
+              <span>Model name</span>
+              <input
+                type="text"
+                value={form.answer_model}
+                onChange={(event) => update('answer_model', event.target.value)}
+                spellCheck={false}
+              />
+              <small>
+                {info.answer_hint} It is served by the local model server configured below.
+              </small>
+            </label>
+          )}
+        </section>
+
+        <section className="docsection">
+          <div className="docsectionhead">
+            <h2>{info.label}</h2>
+            <span>{hostedRoute ? 'local server for text embeddings' : info.section_hint}</span>
           </div>
           <label className="field">
             <span>Provider</span>
@@ -237,23 +625,31 @@ export default function Settings() {
             </select>
             <small>{info.note}</small>
           </label>
-        </section>
-
-        <section className="docsection">
-          <div className="docsectionhead">
-            <h2>Answer model</h2>
-            <span>used for the reply only</span>
-          </div>
           <label className="field">
-            <span>Model name</span>
+            <span>Base URL</span>
             <input
-              type="text"
-              value={form.answer_model}
-              onChange={(event) => update('answer_model', event.target.value)}
+              type="url"
+              value={form.base_url}
+              onChange={(event) => update('base_url', event.target.value)}
               spellCheck={false}
             />
-            <small>{info.answer_hint}</small>
+            <small>{info.base_url_hint}</small>
           </label>
+          <div className="field">
+            <label htmlFor="embed-model">Embedding model</label>
+            <input
+              id="embed-model"
+              type="text"
+              value={form.embed_model}
+              onChange={(event) => update('embed_model', event.target.value)}
+              spellCheck={false}
+            />
+            <small>
+              {info.embed_hint} To change it safely, rebuild the text index in Index maintenance
+              below, or use the command below (it works from any folder).
+            </small>
+            <Command text={commands.text} />
+          </div>
         </section>
 
         <section className="docsection">
@@ -300,30 +696,278 @@ export default function Settings() {
 
         <section className="docsection">
           <div className="docsectionhead">
-            <h2>{info.label}</h2>
-            <span>{info.section_hint}</span>
+            <h2>Index maintenance</h2>
+            <span>rebuild or clear the saved indexes</span>
+          </div>
+          <p className="settingshint">
+            Rebuilds re-read the PDFs the app knows about (bundled documents and PDFs you added)
+            and report any that were moved or removed. Both buttons work without a terminal; the
+            same actions are also available as the commands below.
+          </p>
+          <div className="visionactions">
+            <button
+              type="button"
+              className="askdoc"
+              onClick={() => runRebuild('text')}
+              disabled={jobBusy || Boolean(deleting)}
+            >
+              {jobBusy && job?.name?.includes('text') ? (
+                <span className="spinner" />
+              ) : (
+                <Icon name="text" size={13} />
+              )}
+              Rebuild text index
+            </button>
+            <button
+              type="button"
+              className="askdoc"
+              onClick={() => runRebuild('visual')}
+              disabled={jobBusy || Boolean(deleting)}
+            >
+              {jobBusy && job?.name?.includes('page-image') ? (
+                <span className="spinner" />
+              ) : (
+                <Icon name="image" size={13} />
+              )}
+              Rebuild page-image index
+            </button>
+          </div>
+          <p className="settingshint">
+            Same actions from any CMD or PowerShell folder:
+          </p>
+          <Command text={commands.text} />
+          <Command text={commands.visual} />
+          {job && (
+            <div className="uploadprogress" role="status" aria-live="polite">
+              <div className="uploadprogresshead">
+                <strong>{job.name}</strong>
+                <span>
+                  {job.stage}
+                  {job.total > 0 ? ` - ${job.done}/${job.total}` : ''}
+                </span>
+              </div>
+              <div className="uploadprogressfoot">
+                <span>{job.percent}%</span>
+                <button
+                  type="button"
+                  className="cancelupload"
+                  onClick={stopRebuild}
+                  disabled={job.cancelling || job.state !== 'running'}
+                >
+                  {job.cancelling ? 'Cancelling…' : 'Cancel'}
+                </button>
+              </div>
+            </div>
+          )}
+          {confirmDelete ? (
+            <div className="visionactions">
+              <span className="muted">
+                {confirmDelete === 'text'
+                  ? 'Delete the saved text chunks and vectors? Ask, upload and search stop working until you rebuild the text index.'
+                  : confirmDelete === 'visual'
+                    ? 'Delete the page-image vectors? Page-image search stops working until you rebuild them; text search stays intact.'
+                    : 'Delete the app-owned image-model cache? The next page-image use downloads the model again.'}
+              </span>
+              <button
+                type="button"
+                className="askdoc"
+                onClick={() => runDelete(confirmDelete)}
+                disabled={Boolean(deleting) || jobBusy}
+              >
+                {deleting ? <span className="spinner" /> : null}
+                {deleting ? 'Deleting…' : 'Confirm delete'}
+              </button>
+              <button
+                type="button"
+                className="askdoc"
+                onClick={() => setConfirmDelete('')}
+                disabled={Boolean(deleting)}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <div className="visionactions">
+              <button
+                type="button"
+                className="askdoc"
+                onClick={() => setConfirmDelete('text')}
+                disabled={jobBusy || Boolean(deleting)}
+              >
+                Delete text index
+              </button>
+              <button
+                type="button"
+                className="askdoc"
+                onClick={() => setConfirmDelete('visual')}
+                disabled={jobBusy || Boolean(deleting)}
+              >
+                Delete page-image index
+              </button>
+              {!vision?.cache?.configured && (
+                <button
+                  type="button"
+                  className="askdoc"
+                  onClick={() => setConfirmDelete('cache')}
+                  disabled={jobBusy || Boolean(deleting)}
+                >
+                  Delete image model cache
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="docsection">
+          <div className="docsectionhead">
+            <h2>Page-image retrieval</h2>
+            <span>user-managed PyTorch · local only</span>
+          </div>
+          <p className="settingshint">
+            Page images are encoded by a Python interpreter you manage, using your own PyTorch and
+            sentence-transformers[image] install. The app does not bundle torch or the ColSmol
+            weights.
+          </p>
+          {visionError && (
+            <div className="visionbox unavailable">
+              <strong>The page-image check did not finish.</strong>
+              <span>{visionError}</span>
+            </div>
+          )}
+          {vision ? (
+            <>
+              <div className={`visionbox ${vision.compatibility.level}`}>
+                <strong>
+                  {vision.available ? 'Page-image encoder ready' : 'Page-image encoder not ready'}
+                </strong>
+                <span>{vision.compatibility.message}</span>
+                {vision.python && (
+                  <span>
+                    Interpreter: <code>{vision.python}</code>
+                    {vision.interpreter?.recommended_device
+                      ? ` · recommended ${vision.interpreter.recommended_device} (${vision.interpreter.recommended_dtype})`
+                      : ''}
+                  </span>
+                )}
+                {vision.compatibility.level !== 'ok' && (
+                  <>
+                    <span>
+                      Detected hardware: {vision.compatibility.target}
+                      {gpuNames(vision.hardware) ? ` · ${gpuNames(vision.hardware)}` : ''}. Choose
+                      the matching PyTorch wheel at <code>{vision.compatibility.url}</code> and
+                      install into that interpreter:
+                    </span>
+                    <Command text={vision.compatibility.torch_command} />
+                    <Command text={vision.compatibility.packages_command} />
+                  </>
+                )}
+              </div>
+              {vision.cache && (
+                <div
+                  className={`visionbox${
+                    vision.cache.error
+                      ? ' warning'
+                      : vision.cache.model_present
+                        ? ' ok'
+                        : ''
+                  }`}
+                >
+                  <strong>Image model storage</strong>
+                  <span>{vision.cache.error || vision.cache.detail}</span>
+                  <span>
+                    Cache folder: <code>{vision.cache.path}</code>
+                  </span>
+                  <span>
+                    {vision.cache.configured
+                      ? 'This is a folder you selected; the app reads it offline when the model is there and never deletes it.'
+                      : 'This cache is owned by the app and can be deleted in Index maintenance; the next use downloads the model into it.'}
+                  </span>
+                </div>
+              )}
+              <div
+                className={`visionbox${
+                  vision.index.needs_rebuild ? ' warning' : vision.index.present ? ' ok' : ''
+                }`}
+              >
+                <strong>Page-image index</strong>
+                <span>{vision.index.detail}</span>
+              </div>
+            </>
+          ) : (
+            <p className="muted">Checking the interpreter and hardware…</p>
+          )}
+          <div className="visionactions">
+            <button type="button" className="askdoc" onClick={checkVision} disabled={visionBusy}>
+              {visionBusy ? <span className="spinner" /> : <Icon name="arrow" size={13} />}
+              {visionBusy ? 'Checking…' : 'Check interpreter and hardware again'}
+            </button>
           </div>
           <label className="field">
-            <span>Base URL</span>
-            <input
-              type="url"
-              value={form.base_url}
-              onChange={(event) => update('base_url', event.target.value)}
-              spellCheck={false}
-            />
-            <small>{info.base_url_hint}</small>
-          </label>
-          <label className="field">
-            <span>Embedding model</span>
+            <span>Python interpreter</span>
             <input
               type="text"
-              value={form.embed_model}
-              onChange={(event) => update('embed_model', event.target.value)}
+              value={form.vision_python}
+              onChange={(event) => update('vision_python', event.target.value)}
+              placeholder="Auto-detect (leave empty)"
               spellCheck={false}
             />
             <small>
-              {info.embed_hint} To change it safely, rebuild with{' '}
-              <code>python -m src.embed --build --force</code>.
+              Full path to a python.exe that has your PyTorch build and
+              sentence-transformers[image]. Leave empty to search the py launcher, PATH and common
+              install folders. This status reflects the saved value.
+            </small>
+          </label>
+          <div className="fieldrow">
+            <label className="field">
+              <span>Device</span>
+              <select
+                value={form.vision_device}
+                onChange={(event) => update('vision_device', event.target.value)}
+              >
+                {VISION_DEVICES.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <small>Auto prefers XPU, then CUDA, then CPU.</small>
+            </label>
+          </div>
+          <div className="field">
+            <label htmlFor="vision-model">Image model</label>
+            <input
+              id="vision-model"
+              type="text"
+              value={form.vision_model}
+              onChange={(event) => update('vision_model', event.target.value)}
+              spellCheck={false}
+            />
+            <small>
+              ColSmol model used to encode page images and queries. Changing it makes existing
+              page-image vectors incompatible: save the model, then rebuild the page-image index
+              with the button above (or the command, which works from any folder).
+            </small>
+            <Command text={commands.visual} />
+            <small>
+              For a different model, the command also accepts <code>--model &lt;id&gt;</code> (for
+              example <code>--model vidore/colSmol-256M</code>). The id must match a model your
+              vision Python can load from the image-model cache.
+            </small>
+          </div>
+          <label className="field">
+            <span>Image model cache folder</span>
+            <input
+              type="text"
+              value={form.vision_cache}
+              onChange={(event) => update('vision_cache', event.target.value)}
+              placeholder={vision?.cache?.path || 'App-owned cache (leave empty)'}
+              spellCheck={false}
+            />
+            <small>
+              Point this at a Hugging Face cache home (the folder containing <code>hub</code>) or
+              directly at its <code>hub</code> folder, wherever you keep the model. Leave empty to
+              use the app-owned cache under your user data folder. The worker reads the folder
+              offline when {vision?.model || 'the selected model'} is present.
             </small>
           </label>
         </section>

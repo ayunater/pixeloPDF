@@ -1,6 +1,6 @@
 # Progress report: what exists, why, and how to explain it
 
-Capstone: a desktop multimodal RAG assistant for technical PDFs. Ask a question, get an
+pixeloPDF: a desktop multimodal RAG assistant for technical PDFs. Ask a question, get an
 answer grounded in your own documents, with the document and page cited, and the cited
 page image shown beside the answer. Text retrieval comes first; a cited page is rendered on demand so a diagram can be read
 beside the answer. The second, page-image retriever (ColSmol) is the final feature: it encodes
@@ -34,10 +34,10 @@ sheet, streamed chat, source rows with page pills, a cited-page pane and its enl
 From 28 Dec the plus in the nav and the Documents page add a PDF through `POST /api/upload`;
 the upload is saved under `index/uploads`, embedded on this machine and listed beside the
 bundled demo library rather than replacing it. Since week 4 the upload runs as a background
-job: the window polls `GET /api/upload/status`, shows percent and chunks embedded, and
+job: the window polls `GET /api/upload/status`, shows separate **Text embedding** and
+**Image embedding** rows with per-phase state, count and percentage, and
 `POST /api/upload/cancel` stops it after the current embedding batch and removes the saved
-copy and partial chunk file. History became a real page on 31 Dec; the author reports the installer works on the college
-system and installs the Python packages, but a clean-VM confirmation is still open (item 5.2).
+copy, partial chunk file and visual folder. History became a real page on 31 Dec and now survives app restarts: `src/desktop.py` starts WebView2 with a persistent profile under `%LOCALAPPDATA%\pixelopdf\webview` instead of pywebview's throwaway default. The installed base app is self-contained (PyInstaller-bundled Python; the target user needs no Python or pip for PDFs, text embedding, retrieval or the WebView window). Page-image retrieval is user-managed: the base app ships `src/vision_worker.py` as data and runs it under an interpreter chosen in Settings → Page-image retrieval (or auto-detected), where the user installs PyTorch/torchvision (XPU, CUDA or CPU wheels), `sentence-transformers[image]>=6.0`, `peft` and `accelerate` and caches ColSmol weights. Without a ready interpreter, uploads index text only and mark the image phase skipped with a notice; text and page-image embeddings always stay on this machine. The answer route can instead be switched to a hosted answer-only API (Ollama Cloud or any OpenAI-compatible endpoint) with its own base URL, model id and write-only API key; the setup check tests the hosted and local embedding routes separately. Earlier bundled-vision builds (20 Dec) needed Intel's Level Zero adapters and UMF in the package, logged the resolved device/dtype, and serialised first-launch index seeding (`src/paths.py`) to avoid a WebView2 startup copy race; those measurements remain historical, while the current split excludes torch, transformers, kernels and all model caches from the base payload. A clean-VM installer confirmation is still open (item 5.2).
 On 31 Dec the model backend moved from Ollama to LM Studio and the corpus was re-embedded; LM Studio serves an
 OpenAI-compatible API on the same machine. Settings can also switch to Ollama, OpenVINO Model Server or
 another OpenAI-compatible route, with route-specific validation and hints (`src/providers.py`); changing the
@@ -61,25 +61,26 @@ January is report and submission only.
 | `src/chunker.py` | 294 | `Page` text → `Chunk` records, page number preserved |
 | `src/corpus.py` | 127 | reads the corpus manifest, warns on pages with no text, builds all chunk files; maps document ids to manifest titles for the prompt (id as fallback); `bundle` flag defaults to true (OSTEP chapters mark it false) |
 | `src/version.py` | 26 | reads the root `VERSION` file once; `src/server.py` and `installer.iss` both use that string |
-| `src/packaging.py` | 75 | builds the PyInstaller `datas` payload: only `bundle`-true manifest PDFs and their chunk/vector files, plus `web/dist`, `VERSION` and non-PDF data; leaves OSTEP, uploads and the page cache out |
-| `src/paths.py` | 167 | per-user settings folder, project index folder, upload folder, log folder, one place that decides all four |
-| `src/settings.py` | 149 | the only module that reads/writes `settings.json`: defaults, env overrides, atomic save |
+| `src/packaging.py` | 167 | builds the base PyInstaller payload: `bundle`-true manifest PDFs, their chunk and text-vector files, `src/vision_worker.py` as data, `web/dist`, `VERSION` and non-PDF data; `check_base_bundle` refuses a build missing `web/dist/index.html`, `VERSION`, `data/sources.json` or the worker script; leaves OSTEP, uploads, the page cache, `index/visual`, Hugging Face caches and the entire vision runtime out |
+| `src/paths.py` | 212 | per-user settings folder, project index folder, bundles the frozen app's seed index and recursively adds missing bundled files under a lock so concurrent first-launch requests do not race, upload folder, log folder, bundled `vision/hf_home` lookup (used only as a legacy offline cache when present), `vision_worker()` path |
+| `src/settings.py` | 171 | the only module that reads/writes `settings.json`: defaults (local route, vision interpreter/model/device, hosted answer route), env overrides, atomic save |
 | `src/logs.py` | 103 | one rotating log file and hooks for uncaught exceptions; the folder opens from Settings |
 | `src/embed.py` | 426 | chunks to 768-d vectors through the selected local route with the model's task prefixes, cached by chunk hash, model and prefix; retries transient transport failures and reports provider-aware errors |
-| `src/llm.py` | 280 | one OpenAI-compatible client for the selected local route (LM Studio default): model list, chat and SSE streaming, provider-aware unreachable/timeout errors, and thinking disabled via `reasoning_effort` only on routes that support it |
-| `src/providers.py` | 178 | provider registry shared by the transport, settings API, setup check and React UI: LM Studio (default), Ollama, OpenVINO Model Server and generic OpenAI-compatible servers, with base URLs, model hints, setup copy and reasoning-flag support |
+| `src/llm.py` | 304 | one OpenAI-compatible client for the selected local route (LM Studio default) and hosted answer-only routes: model list, chat and SSE streaming, provider-aware unreachable/timeout errors, Bearer auth when an API key is supplied, and thinking disabled via `reasoning_effort` only on routes that support it |
+| `src/providers.py` | 314 | registries shared by the transport, settings API, setup check and React UI: local routes (LM Studio default, Ollama, OpenVINO Model Server, generic OpenAI-compatible) plus hosted answer-only routes (Ollama Cloud at `https://ollama.com/v1`, generic OpenAI-compatible hosted API), and `answer_target()` choosing local vs hosted fields with the API key isolated to hosted answers |
 | `src/search.py` | 486 | question → cosine hits with the query prefix, optional single-document scope, expansion to whole pages; hybrid mode fuses page-level cosine and BM25 (see `src/lexical.py`); the matching chunk is kept as the page anchor; refuses vector files built across mixed embedding models and refuses query models that differ from the saved vectors |
 | `src/lexical.py` | 211 | page-level BM25 and the repeated-term gate: tokenizer, minimal stemmer, term counts, document frequencies |
-| `src/answer.py` | 422 | retrieved pages, numbered and labelled with their manifest title, become the prompt; `top_k` for normal mode, six for `--detailed`; drops out-of-range markers, flags cited sources, windows a long page around the matching chunk; optional history and a live text callback |
-| `src/chat.py` | 197 | a terminal conversation: follow-up retrieval, last three turns, streamed output, `/sources`, `/exit` |
-| `src/library.py` | 238 | add/list/remove a user PDF: chunk, embed, registry at `index/library.json`, duplicate-id and no-text refusals; a failed or cancelled embedding removes its chunk file |
+| `src/answer.py` | 444 | retrieved pages, numbered and labelled with their manifest title, become the prompt; `top_k` for normal mode, six for `--detailed`; drops out-of-range markers, flags cited sources, windows a long page around the matching chunk; optional history, live text callback and text+visual page fusion |
+| `src/chat.py` | 204 | a terminal conversation: follow-up retrieval, last three turns, streamed output, `/sources`, `/exit`; owns/forwards the optional visual service |
+| `src/library.py` | 406 | add/list/remove a user PDF: chunk, embed, stage page-image indexing, registry at `index/library.json`, duplicate-id and no-text refusals; when the user's vision runtime is unavailable it indexes text only and records the reason; failed/cancelled indexing restores text + previous visual files |
+| `src/retrieval.py` | 349 | page retrieval fusion (RRF over text top-5 + visual top-10, visual weight 1.0), `VisualService` with staged builds, live-index model checks and mismatch degradation to text, cache invalidation/reset, missing-vs-corrupt index distinction, install hint when no interpreter is usable, and `last_visual` recording why an upload skipped images |
 | `src/evaluate.py` | 365 | run the tagged question sheet: retrieval ranks, cited pages, refusals, per-tag table |
 | `src/pageimage.py` | 286 | cited page → cached PNG, keyed on document hash, page and DPI; renders vector figures instead of harvesting embedded images |
-| `src/server.py` | 1161 | the window's seam: health with an app marker and version (read from `VERSION`), documents with a demo/user flag, suggestions filtered to documents actually in the index, `POST /api/ask` as newline-delimited JSON (a closed reader raises `ClientGone` so the model stream closes), uploads as a background job (`POST /api/upload` returns 202 with a job id, `GET /api/upload/status?job=...` reports stage/done/total/percent, `POST /api/upload/cancel` stops between batches and removes the saved copy, one upload at a time), `DELETE /api/documents`, page PNGs with an optional thumbnail DPI, `GET/POST /api/settings` (provider selector and embedding-model edit allowed; route-specific `/api/setup` test), `POST /api/test`, `POST /api/logs/open`, static `web/dist`; one cached index, a 20-session cap, a per-session ask lock, Host check, injected token and body caps |
-| `src/desktop.py` | 130 | pywebview window around the loopback server: health probe so a second launch reuses a running API, `--dev` against Vite, fixed port for the session origin, startup logging |
-| `web/` | 4,822 | React + Vite: full-bleed three-column shell, nav with upload plus, greeting and three sheet questions, a History page that reopens or deletes saved conversations, Documents split into Your PDFs and Demo library with a remove button and a progress bar with percentage, chunks embedded and a Cancel button while indexing, streamed conversation with clickable `[n]` and a Stop button (or Escape) that cancels the generation and keeps the partial text marked not saved, source rows with thumbnails, cited-page pane with an enlarged scrolling viewer, scope select, Settings page (provider/model route, answer and embedding models, `top_k`, hybrid, base URL, timeout, Test, Open log folder), provider-aware first-run banner; black and white terminal themes |
+| `src/server.py` | 1190 | the window's seam: health with an app marker and version (read from `VERSION`), documents with a demo/user flag, suggestions filtered to documents actually in the index, `POST /api/ask` as newline-delimited JSON (a closed reader raises `ClientGone` so the model stream closes), uploads as a background job (`POST /api/upload` returns 202 with a job id, `GET /api/upload/status?job=...` reports overall stage/done/total/percent plus `phases.text` and `phases.image` state/count/percent, `POST /api/upload/cancel` stops between batches and removes the saved copy, one upload at a time), `DELETE /api/documents`, page PNGs with an optional thumbnail DPI, `GET/POST /api/settings` (local/hosted answer settings, vision interpreter/device/model, hosted API key redacted with set/env flags, validation, empty clears, vision changes reset the visual service and probe cache), `GET /api/setup` (local route, or hosted answer + local embedding checked separately), `GET /api/vision` (interpreter, hardware compatibility note and index status, `?refresh=1`), `POST /api/test`, `POST /api/logs/open`, static `web/dist`; one cached index and shared `VisualService`, a 20-session cap, a per-session ask lock, Host check, injected token and body caps |
+| `src/desktop.py` | 134 | pywebview window around the loopback server: health probe so a second launch reuses a running API, `--dev` against Vite, fixed port for the session origin, persistent WebView2 profile (`private_mode=False`, `storage_path` under the app-data folder) so History survives restart, startup logging |
+| `web/` | 4,822 | React + Vite: full-bleed three-column shell, nav with upload plus, greeting and three sheet questions, a History page that reopens or deletes saved conversations, Documents split into Your PDFs and Demo library with a remove button, two explicit Text embedding and Image embedding phase rows (state, count and percentage) and a Cancel button while indexing, streamed conversation with clickable `[n]` and a Stop button (or Escape) that cancels the generation and keeps the partial text marked not saved, source rows with thumbnails, cited-page pane with an enlarged scrolling viewer, scope select, Settings page (answer route local or hosted, hosted provider/base URL/model/write-only API key, provider/model route, answer and embedding models, `top_k`, hybrid, base URL, timeout, Test, Open log folder; Page-image retrieval section with interpreter, device, image model, status, hardware compatibility note, install commands, refresh and rebuild hints), provider-aware first-run banner; black and white terminal themes |
 | `src/suggestions.py` | 44 | one real question per tag for the first screen, with the document the sheet expects |
-| `tests/` | 18 test files | 274 unittest checks for corpus bounds, loader, chunker, paths, settings, vector cache, prefixes, search, page expansion, hybrid ranking, answer, chat, library (including cleanup after a cancelled embedding), evaluation, page rendering, page-image retrieval (MaxSim, XPU/CUDA/CPU device and dtype selection, resumable builds and runtime reporting, model/PDF guards, ranking, CLI), prompt titles, multi-provider transport and setup detection (including timeouts and reasoning flags), version/packaging honesty (one `VERSION`, non-bundled PDFs and index files left out of the installer), and the loopback API, including upload progress, cancel cleanup, a second upload refused while one runs, removal, a closed reader, the first-run setup probe, settings validation per provider, suggestion filtering and log setup |
+| `tests/` | 23 test files | 360 unittest checks for corpus bounds, loader, chunker, paths (frozen seed merge under a lock and a legacy bundled cache detected only when present), settings (including vision and hosted answer fields), vector cache, prefixes, search, page expansion, hybrid ranking, answer (local and hosted answer targets), chat, library (including staged visual indexing, rollback, degraded text-only upload and registry-write recovery), evaluation, page rendering, page-image retrieval (MaxSim, resumable builds, model/PDF guards, ranking, CLI, worker-backed embedder subprocess protocol over `.npz`), prompt titles, multi-provider transport and setup detection (including timeouts, reasoning flags and hosted Bearer auth), page-fusion retrieval and `VisualService` (including model-mismatch degradation), desktop persistent WebView2 storage, version/packaging honesty (one `VERSION`, non-bundled PDFs/index files and model caches left out, base-only payload with the worker script as data, missing base inputs refused), and the loopback API, including upload progress, cancel cleanup, a second upload refused while one runs, removal, a closed reader, the first-run setup probe, hosted answer route and local-vs-hosted settings, vision settings redaction/validation and `/api/vision`, degraded text-only upload, provider answer targets, interpreter discovery/probe cache/hardware compatibility, the standalone vision worker protocol, suggestion filtering and log setup |
 | `data/sources.json` | — | the manifest: 8 documents, licences, page ranges, and `bundle: false` on the four OSTEP chapters |
 | `LICENSE`, `THIRD_PARTY.md` | — | MIT for the project code; per-document terms and sources, including why OSTEP is not redistributed in the installer |
 | `scripts/fetch_ostep.py` | 82 | downloads the four free OSTEP chapters from the official URLs into `data/pdfs/` for a local checkout |
@@ -88,13 +89,20 @@ January is report and submission only.
 | `docs/pdf-list.md` | — | bibliography: title, source, licence, page count |
 | `data/questions.jsonl` | 29 | tagged question sheet: question, expected page(s), tag, and the evidence note |
 | `docs/eval/phase1-text.md` | — | the recorded Phase 1 run: per-tag scores plus per-question rank and cited pages |
-| `scripts/detect_vision_torch.py` | 98 | hardware probe used by the setup script: picks `xpu` (Intel Arc + driver >= `32.0.101.9033`), `cuda` (`nvidia-smi` present) or `cpu`, honoring `CAPSTONE_RAG_VISION_TORCH` |
-| `scripts/setup-vision.bat` | 106 | one-time setup for the page-image retriever: upgrades pip, installs the matching PyTorch/torchvision wheels (XPU, CUDA or CPU), `sentence-transformers[image]` and `peft`, and prefetches the ColSmol-256M and 500M weights |
+| `scripts/detect_vision_torch.py` | 98 | hardware probe used by the setup script: picks `xpu` (Intel Arc + driver >= `32.0.101.9033`), `cuda` (`nvidia-smi` present) or `cpu`, honoring `PIXELOPDF_VISION_TORCH` |
+| `scripts/setup-vision.bat` | 106 | one-time setup for the page-image retriever in a source checkout: upgrades pip, installs the matching PyTorch/torchvision wheels (XPU, CUDA or CPU), `sentence-transformers[image]`, `peft` and `accelerate`, and prefetches the ColSmol-256M and 500M weights |
 | `scripts/smoke_vision.py` | 154 | independent check that a query and one real corpus page encode (auto XPU/CUDA/CPU, `--device`/`--dtype` overrides), before retrieval depends on it |
-| `src/visual.py` | 734 | page-image retrieval: ColSmol-500M default embedder (auto XPU/CUDA/CPU, bf16/fp16/fp32 defaults, 256M by `--model`), MaxSim score, resumable per-document index under `index/visual/<doc>/pNNNN.npy`, batched page encoding (`--batch-size`, default 2) with per-batch `confirm` pause, search and CLI |
+| `src/visual.py` | 1088 | page-image retrieval: `ColSmolEmbedder` is now a worker-process owner (never imports torch in the base interpreter) that launches `src/vision_worker.py` under the configured/auto-detected interpreter, exchanges JSON lines and loads vectors from temporary `.npz` files; `VisualIndex` keeps MaxSim scoring, resumable per-document `index/visual/<doc>/pNNNN.npy`, batched page encoding, search and CLI; legacy bundled HF cache is forwarded offline when present |
+| `src/vision_env.py` | 696 | user-managed vision interpreter discovery (configured path only when set, otherwise `.venv`/PATH/common installs; never a frozen interpreter), probe with success-only memory + `vision_probe.json` cache, first-usable selection, hardware detection (Intel Arc/NVIDIA/CPU), compatibility note and wheel install commands, unavailable message, and `index_status` for the staged/visual index |
+| `src/vision_worker.py` | 483 | standalone stdlib+lazy-vision JSON-lines worker run under the user's interpreter: `probe`, `load` (cached `MultiVectorEncoder`, optional legacy offline HF cache), `encode` query/document into a temporary `.npz`, `shutdown`; runtime auto XPU→CUDA→CPU, structured `unavailable`/`error` codes, stdout protected from library prints, `--probe` one-shot CLI, script folder removed from `sys.path` |
 | `scripts/build_visual_index.py` | 279 | offline, resumable index builder: renders pages, encodes up to `--batch-size` together (default 2) on the selected runtime (`--device`, `--dtype`), asks `Should I start pages X? [y/N]` before each batch in a terminal (`--no-confirm` skips), writes one `.npy` per page with progress and ETA; `--limit`, `--doc`, `--pdf`, `--force` |
 | `scripts/eval_visual.py` | 181 | Phase 2 retrieval score on the tagged sheet: Hit@1, Hit@5, MRR, per-question ranks, query time, runtime reporting; skips questions whose expected document has no built index and counts them; writes `docs/eval/visual-eval.json` |
-| `tests/test_visual.py` | 539 | MaxSim maths, resumable/forced builds, batched builds, per-batch confirm stop and batch-size guards, changed-PDF and wrong-model guards, runtime selection (XPU/CUDA/CPU, dtype defaults, explicit overrides, optimiser fallback), ranking order, page-text joining, CLI, missing-dependency message; fake embedder, no torch |
+| `tests/test_visual.py` | 663 | MaxSim maths, resumable/forced builds, batched builds, per-batch confirm stop and batch-size guards, changed-PDF and wrong-model guards, ranking order, page-text joining and CLI over fake embedders; worker-backed `ColSmolEmbedder` subprocess JSON-lines protocol and `.npz` round trip, short-reply refusal, crash reporting, missing-interpreter setup hint, legacy cache forwarding |
+| `tests/test_retrieval.py` | 362 | page fusion (text top-5 + visual top-10 RRF, visual weight 1.0), visual/text fallbacks, model mismatch degrades to text, corrupt visual index surfaced, staged `VisualService` build, live-model consistency, cache invalidation/reset, missing-interpreter install hint, and `last_visual` unavailable summary |
+| `tests/test_desktop.py` | 46 | persistent WebView2 storage path and `private_mode=False` |
+| `tests/test_vision_env.py` | 301 | failed probes never cached/persisted, success cache and `vision_probe.json`, refresh replacing stale cache, missing interpreter, configured-only candidate and first-usable selection, hardware plans, wheel commands, compatibility notes, unavailable message, index status absent/matching/mismatched |
+| `tests/test_vision_worker.py` | 291 | auto XPU→CUDA→CPU runtime/dtype, explicit override refusals, probe missing/ready packages, load cache and legacy offline cache, load error codes, encode `.npz` for query/document and count/kind validation, `--probe` JSON, script-dir removal from `sys.path` |
+| `tests/test_providers.py` | 81 | local vs hosted `answer_target`, hosted-only fields and key isolation, lookup fallbacks, reasoning-effort support, unchanged local choices |
 | `tests/test_vision_setup.py` | 59 | setup-time hardware detection and wheel selection for Intel XPU, NVIDIA CUDA, CPU fallback and env override, without real GPU hardware |
 | `docs/eval/visual-eval.md` | - | Full Phase 2 result (ColSmol-500M, XPU, all 8 documents, 1,712 pages, 24/24 questions scored, 0 skipped): Hit@1 13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in top 5, mean warm query 0.73 s; earlier 256M OSTEP-subset partial run kept as history |
 | `docs/eval/visual-eval.json` | - | Raw per-question ranks and top-k pages from the full 500M run; mean warm query 0.73 s |
@@ -143,7 +151,7 @@ trims the 500-page textbooks later without touching code.
 **f. Settings go to the per-user app-data folder; the index stays in the project.**
 An installed app sits under `Program Files`, which a normal account cannot write to, so a
 settings file saved next to the `.exe` silently never persists. `src/paths.py` resolves
-`%LOCALAPPDATA%\capstone-rag\` (or the macOS/Linux equivalent), and `src/settings.py` is the
+`%LOCALAPPDATA%\pixelopdf\` (or the macOS/Linux equivalent), and `src/settings.py` is the
 only module that touches the file: defaults, environment overrides (including an optional
 git-ignored `.env`), atomic saves, and a corrupt file renamed to `.bad` instead of crashing.
 The index is the opposite case — it has
@@ -175,10 +183,11 @@ the prompt" is not a guarantee an evaluation can score.
 5,988 chunks is roughly 5.5 MB of text, about 1.2 million tokens per full rebuild. Sending
 that to a hosted embedding API would be a recurring bill and would move the corpus off the
 machine; local LM Studio does it in about 100 seconds, and the cache means it happens only
-when the chunker or the model changes. The answer model is local by default for the same
-reason: per question, only the question and five pages (under 20,000 characters) leave the
-program, and they do not leave the machine. The `base_url` setting leaves room for a hosted
-endpoint later, as an option rather than a dependency.
+when the chunker or the model changes. Text embeddings and page-image embeddings always stay
+on this machine. The answer model is local by default; Settings can switch only the answer
+call to a hosted OpenAI-compatible route (Ollama Cloud or a custom endpoint) with its own base
+URL, model id and API key. Per question, only the question and retrieved pages (under 20,000
+characters) leave the program then, and page-image encoding never leaves it.
 
 **k. Rank with chunks, answer from the page.**
 An 800-character chunk matches the size of a question, so it ranks well, but an answer
@@ -501,7 +510,8 @@ OSTEP is free to download from the authors, but its preface says "free" does not
 source, the book is copyrighted with the usual protections, and the authors ask readers to link
 to the chapters instead of making local copies. It is therefore not redistributed in the
 installer: `data/sources.json` marks the four chapters `"bundle": false`, `src/packaging.py`
-excludes their PDFs and derived chunks/vectors from the PyInstaller payload, and the suggestion
+excludes their PDFs, derived chunks/text vectors and page-image vectors from the PyInstaller
+payload, and the suggestion
 cards only include questions for documents actually in the index. A local checkout gets them
 with `python scripts/fetch_ostep.py`; an installed app asks the user to download them from the
 official OSTEP site and add them on Documents. `LICENSE` is MIT for the project code and
@@ -592,11 +602,13 @@ the before-and-after numbers can be watched in the window as well as the termina
   no continuation word ("it?") can still retrieve the wrong pages. The history block helps
   the answer but cannot fix retrieval on its own.
 - Indexing a user PDF runs in a background thread; the window polls status every 300 ms,
-  shows the percentage and chunks embedded, and refuses a second upload while one runs (409).
+  shows separate Text embedding and Image embedding rows with state, count and percentage,
+  and refuses a second upload while one runs (409).
   Cancel is checked between embedding batches, not inside the in-flight HTTP request, so it
   takes effect after the current batch finishes; the saved copy and any chunk file are removed,
   and a cancel that arrives after the last batch also removes the registry entry. Tested through
-  Edge on a synthetic 120-page PDF (360 chunks); a real 500-page PDF's total time and cancel
+  Edge on a synthetic 30-page PDF (240 chunks, showing 128 of 240 text chunks at 53% with image
+  embedding queued and cancelled clean); a real 500-page PDF's total time and cancel
   latency were not measured. A failure is reported at the end of the job; an uploaded PDF can
   be removed from the Documents page and the demo library is refused. Scanned PDFs are still
   refused rather than OCR'd.
@@ -609,8 +621,10 @@ the before-and-after numbers can be watched in the window as well as the termina
   long-answer check, no second model's scores, and a 4B model can misread a source or write a
   wrong page number in prose; the citation list itself comes from retrieval, not from the
   generated text.
-- History is per-browser `localStorage`, capped at 20 conversations; clearing site data
-  removes it, and it is not shared between machines or browsers.
+- History is per-profile `localStorage` in the app's WebView2 data folder
+  (`%LOCALAPPDATA%\pixelopdf\webview`), capped at 20 conversations, so it survives closing
+  and reopening the app; clearing site data or deleting that folder removes it, and it is not
+  shared between machines or browsers.
 - Answers use five pages in an 8k context, each capped at 4,000 characters by default;
   `--detailed` raises that to six pages, 6,000 characters and 16k on request. A question
   that needs a long comparison across documents may still lose the part that did not fit,
@@ -626,9 +640,16 @@ the before-and-after numbers can be watched in the window as well as the termina
   lets a reader see them; the page-image retriever (`src/visual.py`, ColSmol-500M MaxSim) also
   ranks them by picture over the full 1,712-page index (built in 26.0 min on the Arc XPU,
   ~500 MB on disk); its full Phase 2 retrieval score is Hit@1 13/24 (54%), Hit@5 23/24 (96%),
-  MRR 0.73, all 3 figure questions in the top 5. It is a separate ranker (its score is not a
-  cosine), it does not OCR, and a question that describes only a figure may still need topic
-  words in the query; the rendered pane stays how a reader sees the diagram.
+  MRR 0.73, all 3 figure questions in the top 5. Fusing it with text retrieval (RRF: text top-5
+  + visual top-10, visual weight 1.0) scored Hit@1 14/24, Hit@5 24/24, MRR 0.750 against
+  text-only Hit@1 12/24, MRR 0.701. It is a separate modality that supplements text retrieval,
+  its score is not a cosine, it does not OCR, and a question that describes only a figure may
+  still need topic words in the query; the rendered pane stays how a reader sees the diagram.
+  The base installer ships no vision runtime, model cache or page-image vectors: the user
+  installs PyTorch and sentence-transformers into their own interpreter (with the ColSmol
+  weights in their Hugging Face cache) and selects it in Settings; text-only use works without
+  it, and existing `index/visual` vectors and weights are reused when the image model is the
+  same.
 - Scope is text-layer PDFs. A scanned PDF is detected (`has_text_layer`, `empty_pages`) and
   reported, but yields no text chunks; OCR is deliberately out of scope. The corpus build
   names the empty pages and skips a document with zero chunks. Rendering can show a scanned
@@ -637,8 +658,10 @@ the before-and-after numbers can be watched in the window as well as the termina
   not OCR-grade layout analysis.
 - The macOS and Linux path branches are written and unit-tested by faking `sys.platform`,
   but only the Windows branch has run on a real machine.
-- Settings are plain JSON and hold no secrets. If a hosted model is used later, its API
-  key must come from the environment, not from this file.
+- Settings are plain JSON on the local machine. The optional hosted answer API key may be
+  saved there (or supplied by `PIXELOPDF_HOSTED_API_KEY`), so it is only as private as the
+  user's Windows profile; `GET /api/settings` exposes only whether a key is set, and the UI
+  field is write-only. Keys for embeddings are not supported because embeddings stay local.
 
 ## 9. Likely viva questions
 
@@ -650,9 +673,10 @@ answer from three pages instead of 600.
 Embedding the corpus is 5,988 chunks, about 1.2 million tokens per rebuild. A hosted
 embedding API would charge for that every time the chunker changes and would mean sending
 the corpus out. Local LM Studio does it in about 100 seconds, once, and caches the result.
-Per question, only the question and five retrieved chunks are sent to the answer model, and
-by default those stay on the machine too. A hosted endpoint is still possible through
-`base_url`, as an option rather than a dependency.
+Per question, only the question and retrieved pages are sent to the answer model, and by
+default those stay on the machine too. Settings can opt in to a hosted answer-only endpoint
+(Ollama Cloud or any OpenAI-compatible API) with its own key; embeddings and page images
+still never leave the machine.
 
 **Why not use a vector database (Chroma, FAISS)?**
 The whole index is 5,988 × 768 floats, 18.9 MB, and one matrix multiply finds the top five in
@@ -714,7 +738,7 @@ would silently never persist. `%LOCALAPPDATA%` is writable and per user. The ind
 opposite case: it has to travel to the demo laptop, so it stays with the project.
 
 **How do you know the loader and chunker still work after a change?**
-256 automated checks run in about half a minute: `python -m unittest discover -s tests`. They
+319 automated checks run in about half a minute: `python -m unittest discover -s tests`. They
 build their own PDFs, so they do not depend on the corpus, and they pin the rules the
 report claims — page numbering, no cross-page chunks, table pages kept whole, ranking by
 cosine, BM25 and the repeated-term gate, citations mapped back to pages, page expansion
@@ -732,10 +756,15 @@ it happened on the first full build of the earlier Ollama backend, when its GPU 
 
 ## 10. How it was built
 
-Python 3.14, PyMuPDF, and no local ML runtime (both models are called over LM Studio's
-OpenAI-compatible HTTP API, so torch is not imported by the app; the page-retriever scripts
-that would need it are outside the runtime). Code written with an AI coding
-agent acting as pair programmer; every file was run locally against the real PDFs, and the
-numbers in this document come from those runs, not from estimates. The loader, chunker,
-paths, settings, vector cache, search, page expansion, page-image retrieval and answer
-prompt are covered by 256 automated tests (standard-library `unittest`).
+Python 3.14, PyMuPDF, and LM Studio for text embedding and answers by default, with Ollama,
+OpenVINO Model Server or a custom OpenAI-compatible server selectable locally and a hosted
+answer-only route (Ollama Cloud or generic OpenAI-compatible API) opt-in. The optional
+page-image retriever uses PyTorch/torchvision with ColSmol-500M locally and is user-managed:
+`scripts/setup-vision.bat` installs it into a source checkout's `.venv`, while the installed
+base app carries only `src/vision_worker.py` as data and launches it under the interpreter
+with PyTorch chosen in Settings; the base installer does not bundle the vision runtime, the
+ColSmol cache or demo page-image vectors. Code written with an AI coding agent acting as pair
+programmer; every file was run locally against the real PDFs, and the numbers in this
+document come from those runs, not from estimates. The loader, chunker, paths, settings,
+vector cache, search, page expansion, page-image retrieval, worker protocol, provider routes
+and answer prompt are covered by 360 automated tests (standard-library `unittest`).

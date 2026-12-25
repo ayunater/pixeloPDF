@@ -1,4 +1,4 @@
-"""Tests for the capstone pipeline.
+"""Tests for the pixelopdf pipeline.
 
 Run from the project root:
 

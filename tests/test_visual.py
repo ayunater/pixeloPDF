@@ -8,6 +8,7 @@ one on a three-page test PDF, so the path convention is exercised too.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -19,11 +20,13 @@ from unittest import mock
 import numpy as np
 
 from src.search import SearchIndex
+from src import paths
 from src import visual as visual_module
 from src.visual import (
     ColSmolEmbedder,
     VisualError,
     VisualIndex,
+    VisualUnavailable,
     build_document,
     main,
     max_sim,
@@ -236,10 +239,11 @@ class VisualIndexTest(unittest.TestCase):
         with self.assertRaises(VisualError):
             self.index().search("anything", embedder=FakeEmbedder("other-colsmol"))
 
-    def test_missing_index_names_the_build_script(self) -> None:
+    def test_missing_index_names_the_rebuild_command(self) -> None:
         with self.assertRaises(VisualError) as caught:
             VisualIndex.load(self.tmp / "nowhere")
-        self.assertIn("build_visual_index.py", str(caught.exception))
+        self.assertIn("rebuild-visual", str(caught.exception))
+        self.assertIn("Settings", str(caught.exception))
 
     def test_unknown_document_lists_the_built_ones(self) -> None:
         with self.assertRaises(VisualError) as caught:
@@ -441,39 +445,190 @@ class ColSmolEmbedderTest(unittest.TestCase):
         self.assertEqual(embedder.dtype, "auto")
         self.assertIsNone(embedder._model)
 
-    def test_missing_dependency_becomes_a_setup_hint(self) -> None:
-        embedder = ColSmolEmbedder("vidore/colSmol-500M")
-        with mock.patch.dict(
-            sys.modules, {"torch": None, "sentence_transformers": None}
-        ):
-            with self.assertRaises(VisualError) as caught:
+    def _fake_worker(self, tmp: Path, script: str) -> Path:
+        path = tmp / "fake_worker.py"
+        path.write_text(script, encoding="utf-8")
+        return path
+
+    _WORKER = r'''
+import json, os, sys
+import numpy as np
+
+mode = os.environ.get("FAKE_WORKER_MODE", "ok")
+for line in sys.stdin:
+    request = json.loads(line)
+    op = request.get("op")
+    if op == "load":
+        if mode == "unavailable":
+            print(json.dumps({"ok": False, "code": "unavailable", "error": "missing torch"}), flush=True)
+        elif mode == "error":
+            print(json.dumps({"ok": False, "code": "error", "error": "weights corrupt"}), flush=True)
+        else:
+            print(json.dumps({"ok": True, "op": "load", "model": request.get("model"), "device": "xpu", "dtype": "bfloat16"}), flush=True)
+    elif op == "encode":
+        if mode == "crash":
+            sys.exit(3)
+        names = request.get("texts") if request.get("kind") == "query" else request.get("images")
+        count = len(names or [])
+        if mode == "short":
+            count = max(0, count - 1)
+        arrays = {str(i): np.full((2, 3), i + 1, dtype=np.float32) for i in range(count)}
+        np.savez(request["out"], **arrays)
+        print(json.dumps({"ok": True, "op": "encode", "count": count, "dim": 3}), flush=True)
+    elif op == "shutdown":
+        print(json.dumps({"ok": True, "op": "shutdown"}), flush=True)
+        break
+    else:
+        print(json.dumps({"ok": False, "code": "error", "error": "bad op"}), flush=True)
+'''
+
+    def test_missing_worker_runtime_becomes_a_setup_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self._fake_worker(Path(tmp), self._WORKER)
+            embedder = ColSmolEmbedder(
+                "vidore/colSmol-500M", python=sys.executable, worker_script=worker
+            )
+            self.addCleanup(embedder.close)
+            with mock.patch.dict(os.environ, {"FAKE_WORKER_MODE": "unavailable"}):
+                with self.assertRaises(VisualUnavailable) as caught:
+                    embedder.encode_query(["x"])
+        self.assertIn("Settings -> Page-image retrieval", str(caught.exception))
+        self.assertIn("missing torch", str(caught.exception))
+
+    def test_worker_load_error_is_a_visual_error_not_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self._fake_worker(Path(tmp), self._WORKER)
+            embedder = ColSmolEmbedder(
+                "vidore/colSmol-500M", python=sys.executable, worker_script=worker
+            )
+            self.addCleanup(embedder.close)
+            with mock.patch.dict(os.environ, {"FAKE_WORKER_MODE": "error"}):
+                with self.assertRaises(VisualError) as caught:
+                    embedder.encode_query(["x"])
+        self.assertIn("weights corrupt", str(caught.exception))
+
+    def test_worker_round_trip_returns_query_and_document_vectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self._fake_worker(Path(tmp), self._WORKER)
+            embedder = ColSmolEmbedder(
+                "vidore/colSmol-500M", python=sys.executable, worker_script=worker
+            )
+            self.addCleanup(embedder.close)
+            with mock.patch.dict(os.environ, {"FAKE_WORKER_MODE": "ok"}):
+                queries = embedder.encode_query(["first", "second"])
+                pages = embedder.encode_document(["p1.png", "p2.png", "p3.png"])
+                process = embedder._process
+            self.assertEqual([array.shape for array in queries], [(2, 3), (2, 3)])
+            self.assertEqual(len(pages), 3)
+            self.assertEqual(embedder.device, "xpu")
+            self.assertEqual(embedder.dtype, "bfloat16")
+            self.assertEqual(embedder._python_path, sys.executable)
+            embedder.close()
+            self.assertIsNotNone(process)
+            self.assertIsNotNone(process.poll())
+            self.assertIsNone(embedder._process)
+
+    def test_worker_short_reply_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self._fake_worker(Path(tmp), self._WORKER)
+            embedder = ColSmolEmbedder(
+                "vidore/colSmol-500M", python=sys.executable, worker_script=worker
+            )
+            self.addCleanup(embedder.close)
+            with mock.patch.dict(os.environ, {"FAKE_WORKER_MODE": "short"}):
+                with self.assertRaises(VisualError) as caught:
+                    embedder.encode_query(["first", "second"])
+        self.assertIn("1 arrays for 2 inputs", str(caught.exception))
+
+    def test_worker_crash_is_reported_as_a_visual_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self._fake_worker(Path(tmp), self._WORKER)
+            embedder = ColSmolEmbedder(
+                "vidore/colSmol-500M", python=sys.executable, worker_script=worker
+            )
+            self.addCleanup(embedder.close)
+            with mock.patch.dict(os.environ, {"FAKE_WORKER_MODE": "crash"}):
+                with self.assertRaises(VisualError) as caught:
+                    embedder.encode_query(["x"])
+        self.assertIn("vision worker", str(caught.exception))
+
+    def test_missing_interpreter_is_unavailable_with_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            embedder = ColSmolEmbedder(
+                "vidore/colSmol-500M",
+                python=str(Path(tmp) / "no-such-python.exe"),
+            )
+            self.addCleanup(embedder.close)
+            with self.assertRaises(VisualUnavailable) as caught:
                 embedder.encode_query(["x"])
-        self.assertIn("setup-vision.bat", str(caught.exception))
+        self.assertIn("Settings -> Page-image retrieval", str(caught.exception))
+        self.assertIn("no-such-python.exe", str(caught.exception))
 
-    def test_load_passes_the_selected_device_and_bf16_to_the_encoder(self) -> None:
-        seen = {}
+    def test_frozen_bundle_dir_is_added_to_path_for_xpu_adapters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ur_adapter_level_zero.dll").write_bytes(b"adapter")
+            env = {"PATH": r"C:\Windows\System32"}
+            with mock.patch.object(visual_module.sys, "frozen", True, create=True), \
+                 mock.patch.object(paths, "resource_root", return_value=root), \
+                 mock.patch.dict(os.environ, env, clear=False):
+                visual_module._add_frozen_runtime_to_path()
+                entries = os.environ["PATH"].split(os.pathsep)
+                self.assertEqual(entries[0], str(root))
+                self.assertEqual(entries[1], r"C:\Windows\System32")
+                visual_module._add_frozen_runtime_to_path()
+                self.assertEqual(os.environ["PATH"].split(os.pathsep), entries)
 
-        class FakeEncoder:
-            def __init__(self, name, *, device=None, model_kwargs=None):
-                seen.update(name=name, device=device, model_kwargs=model_kwargs)
+    def test_source_checkout_does_not_rewrite_path_for_xpu_adapters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ur_adapter_level_zero.dll").write_bytes(b"adapter")
+            env = {"PATH": r"C:\Windows\System32"}
+            with mock.patch.object(visual_module.sys, "frozen", False, create=True), \
+                 mock.patch.object(paths, "resource_root", return_value=root), \
+                 mock.patch.dict(os.environ, env, clear=False):
+                visual_module._add_frozen_runtime_to_path()
+                self.assertEqual(os.environ["PATH"], r"C:\Windows\System32")
 
-            def encode_query(self, texts):
-                return [np.ones((2, 4), dtype=np.float32)]
+    def test_worker_uses_the_app_cache_and_migrates_existing_weights(self) -> None:
+        from src import vision_env
 
-        fake_torch = make_fake_torch(xpu=True)
-        fake_st = SimpleNamespace(MultiVectorEncoder=FakeEncoder)
-        embedder = ColSmolEmbedder("vidore/colSmol-500M")
-        with mock.patch.dict(
-            sys.modules, {"torch": fake_torch, "sentence_transformers": fake_st}
-        ):
-            vectors = embedder.encode_query(["question"])
-
-        self.assertEqual(seen["name"], "vidore/colSmol-500M")
-        self.assertEqual(seen["device"], "xpu")
-        self.assertEqual(seen["model_kwargs"], {"dtype": "bfloat16"})
-        self.assertEqual(embedder.device, "xpu")
-        self.assertEqual(embedder.dtype, "bfloat16")
-        self.assertEqual(vectors[0].shape, (2, 4))
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            donor = Path(tmp) / "donor"
+            snapshot = (
+                donor
+                / "hub"
+                / "models--vidore--colSmol-500M"
+                / "snapshots"
+                / "rev1"
+            )
+            snapshot.mkdir(parents=True)
+            (snapshot / "config.json").write_text("{}", encoding="utf-8")
+            (snapshot / "model.safetensors").write_bytes(b"weights")
+            expected = home / "cache" / "huggingface"
+            embedder = ColSmolEmbedder("vidore/colSmol-500M")
+            env = {paths.HOME_ENV: str(home)}
+            with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(
+                vision_env, "_default_cache_homes", return_value=[]
+            ):
+                self.assertEqual(embedder._hf_cache()["path"], str(expected))
+                self.assertFalse(embedder._hf_offline())
+            with mock.patch.dict(os.environ, env, clear=False), mock.patch.object(
+                vision_env, "_default_cache_homes",
+                return_value=[(donor, donor / "hub")],
+            ):
+                self.assertEqual(embedder._hf_home(), str(expected))
+                self.assertTrue(embedder._hf_offline())
+            copied = (
+                expected
+                / "hub"
+                / "models--vidore--colSmol-500M"
+                / "snapshots"
+                / "rev1"
+                / "model.safetensors"
+            )
+            self.assertEqual(copied.read_bytes(), b"weights")
 
 
 def make_fake_torch(*, xpu=False, cuda=False, bf16=True, version="test"):
@@ -526,7 +681,7 @@ class RuntimeSelectionTest(unittest.TestCase):
         with self.assertRaises(VisualError) as caught:
             resolve_runtime(make_fake_torch(xpu=False), "xpu")
         self.assertIn("xpu", str(caught.exception))
-        self.assertIn("setup-vision.bat", str(caught.exception))
+        self.assertIn("Settings -> Page-image retrieval", str(caught.exception))
 
     def test_unknown_device_or_dtype_is_refused(self) -> None:
         with self.assertRaises(VisualError):

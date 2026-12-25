@@ -1666,24 +1666,99 @@ code {
   font-weight: 700;
 }
 
-.progressbar {
-  height: 6px;
-  overflow: hidden;
+.embedphases {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.embedphase {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--code);
 }
 
-.progressbar span {
-  display: block;
-  height: 100%;
-  background: var(--accent-fill);
-  box-shadow: var(--glow-fill);
-  transition: width 0.25s linear;
+.embedphase.running,
+.embedphase.done {
+  border-color: var(--accent-line);
 }
 
-.progressbar span.pending {
-  animation: pulse 1.2s ease-in-out infinite;
+.embedphase.running {
+  background: var(--card);
+}
+
+.embedphase.failed,
+.embedphase.cancelled {
+  opacity: 0.65;
+}
+
+.embedphaseicon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--muted);
+}
+
+.embedphase.running .embedphaseicon,
+.embedphase.done .embedphaseicon {
+  border-color: var(--accent-line);
+  color: var(--accent);
+}
+
+.embedphasebody {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.embedphasehead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.embedphasehead strong {
+  font-size: 12.5px;
+}
+
+.embedphasestate {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.embedphase.running .embedphasestate,
+.embedphase.done .embedphasestate {
+  color: var(--accent);
+}
+
+.embedphasestate .spinner {
+  width: 11px;
+  height: 11px;
+  border-width: 1.5px;
+}
+
+.embedphasedetail {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .uploadprogressfoot span {
@@ -1957,8 +2032,8 @@ code {
   .caret,
   .pulse,
   .thumbshim,
-  .spinner,
-  .progressbar span.pending {
+  .embedphasestate .spinner,
+  .spinner {
     animation: none;
   }
 
@@ -2059,7 +2134,8 @@ code {
   gap: 6px;
 }
 
-.field > span {
+.field > span,
+.field > label {
   color: var(--muted);
   font-size: 0.66rem;
   letter-spacing: 0.14em;
@@ -2206,6 +2282,125 @@ code {
 .testbox code {
   font-family: var(--mono, ui-monospace, monospace);
   font-size: 11px;
+}
+
+.visionbox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.visionbox strong {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.visionbox code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  color: var(--ink);
+  word-break: break-all;
+}
+
+.commandrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.commandrow code.cmd {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--code);
+  color: var(--code-fg);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: all;
+}
+
+.copybutton {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.copybutton:hover {
+  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+
+.copybutton.copied {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.copybutton.failed {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.copybutton.compact {
+  padding: 1px 6px;
+  font-size: 9.5px;
+  line-height: 1.35;
+}
+
+.inlinecommand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
+.inlinecommand code {
+  word-break: break-word;
+}
+
+.visionbox.ok {
+  border-color: var(--accent);
+}
+
+.visionbox.warning {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.visionbox.unavailable {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--line));
+}
+
+.visionactions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0 14px;
 }
 
 @media (max-width: 720px) {

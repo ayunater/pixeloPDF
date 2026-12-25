@@ -47,6 +47,37 @@ export async function uploadPdf(file, { onProgress } = {}) {
   throw new Error(snapshot.error || 'the upload failed')
 }
 
+// Poll any background job (upload or index rebuild) until it stops running.
+export async function waitForJob(job, onProgress, interval = 400) {
+  let snapshot = job
+  onProgress?.(snapshot)
+  while (snapshot.state === 'running') {
+    await new Promise((resolve) => setTimeout(resolve, interval))
+    const poll = await fetch(`/api/upload/status?job=${encodeURIComponent(job.job)}`)
+    const next = await poll.json().catch(() => ({}))
+    if (!poll.ok) {
+      throw new Error(next.error || `the job status returned ${poll.status}`)
+    }
+    snapshot = next
+    onProgress?.(snapshot)
+  }
+  if (snapshot.state === 'done') return snapshot.result
+  if (snapshot.state === 'cancelled') {
+    const error = new Error('The rebuild was cancelled.')
+    error.cancelled = true
+    throw error
+  }
+  throw new Error(snapshot.error || 'the rebuild failed')
+}
+
+export function startRebuild(kind) {
+  return postJson('/api/index/rebuild', { kind })
+}
+
+export function deleteIndex(kind) {
+  return postJson('/api/index/delete', { kind })
+}
+
 export async function cancelUpload(job) {
   const response = await fetch('/api/upload/cancel', {
     method: 'POST',
@@ -101,6 +132,18 @@ export async function fetchSetup() {
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
     throw new Error(payload.error || `the setup check returned ${response.status}`)
+  }
+  return payload
+}
+
+// Page-image encoder readiness: the configured or discovered interpreter,
+// detected hardware compatibility and the built image index. `refresh` asks
+// the server to probe again after installing packages or changing hardware.
+export async function fetchVision(refresh = false) {
+  const response = await fetch(`/api/vision${refresh ? '?refresh=1' : ''}`)
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(payload.error || `the vision check returned ${response.status}`)
   }
   return payload
 }

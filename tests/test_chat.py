@@ -118,6 +118,15 @@ class ChatSessionTest(unittest.TestCase):
         finally:
             session._ask_lock.release()
 
+    def test_ask_forwards_the_visual_service(self) -> None:
+        visual = object()
+        session = self.session(visual=visual)
+
+        with mock.patch("src.chat.ask", return_value=reply()) as ask:
+            session.ask("question")
+
+        self.assertIs(ask.call_args.kwargs["visual"], visual)
+
     def test_ask_forwards_the_live_text_sink(self) -> None:
         sink = lambda piece: None
 

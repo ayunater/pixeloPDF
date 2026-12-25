@@ -159,7 +159,8 @@ class SearchTest(unittest.TestCase):
 
         with self.assertRaises(SearchError) as caught:
             load_index(self.vectors, self.chunks)
-        self.assertIn("src.embed --build", str(caught.exception))
+        self.assertIn("rebuild-text", str(caught.exception))
+        self.assertIn("Settings", str(caught.exception))
 
     def test_an_index_built_with_the_document_prefix_loads(self) -> None:
         write_chunks(self.chunks / "abc123.jsonl", [record("doc:1:1", 1, "a")])
@@ -189,7 +190,8 @@ class SearchTest(unittest.TestCase):
 
         self.assertIn("test-model", str(caught.exception))
         self.assertIn("another-model", str(caught.exception))
-        self.assertIn("--build --force", str(caught.exception))
+        self.assertIn("rebuild-text --force", str(caught.exception))
+        self.assertIn("Settings", str(caught.exception))
         embedded.assert_not_called()
 
     def test_vector_files_with_mixed_models_are_refused(self) -> None:
@@ -208,7 +210,8 @@ class SearchTest(unittest.TestCase):
             load_index(self.vectors, self.chunks)
 
         self.assertIn("mix embedding models", str(caught.exception))
-        self.assertIn("--build --force", str(caught.exception))
+        self.assertIn("rebuild-text --force", str(caught.exception))
+        self.assertIn("Settings", str(caught.exception))
 
     def test_empty_question_is_rejected(self) -> None:
         with self.assertRaises(SearchError):

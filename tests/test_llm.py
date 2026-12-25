@@ -53,6 +53,25 @@ class ListModelsTest(unittest.TestCase):
         self.assertIn("cannot reach Ollama", str(caught.exception))
         self.assertIn("127.0.0.1:11434", str(caught.exception))
 
+    def test_hosted_list_sends_bearer_key_and_omits_it_when_empty(self) -> None:
+        reply = body(data=[{"id": "gemma4:cloud"}])
+        with mock.patch("urllib.request.urlopen", return_value=reply) as opened:
+            names = llm.list_models(
+                "https://ollama.com/v1",
+                provider="ollama_cloud",
+                api_key="sk-cloud",
+            )
+        self.assertEqual(names, ["gemma4:cloud"])
+        request = opened.call_args.args[0]
+        self.assertEqual(request.full_url, "https://ollama.com/v1/models")
+        self.assertEqual(request.get_header("Authorization"), "Bearer sk-cloud")
+
+        reply = body(data=[{"id": "m"}])
+        with mock.patch("urllib.request.urlopen", return_value=reply) as opened:
+            llm.list_models("https://example.test/v1", provider="openai_compatible")
+        request = opened.call_args.args[0]
+        self.assertEqual(request, "https://example.test/v1/models")
+
 
 class ChatTest(unittest.TestCase):
     def test_text_is_sent_to_chat_completions_with_thinking_off(self) -> None:
@@ -174,6 +193,39 @@ class ChatTest(unittest.TestCase):
                     base_url=BASE,
                     timeout=10,
                 )
+
+    def test_hosted_chat_and_stream_send_bearer_and_drop_reasoning_effort(self) -> None:
+        reply = body(choices=[{"message": {"content": "answer"}}])
+        with mock.patch("urllib.request.urlopen", return_value=reply) as opened:
+            text = llm.chat(
+                [{"role": "user", "content": "q"}],
+                model="gemma4:cloud",
+                base_url="https://ollama.com/v1",
+                timeout=10,
+                provider="ollama_cloud",
+                api_key="sk-cloud",
+            )
+        self.assertEqual(text, "answer")
+        request = opened.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer sk-cloud")
+        self.assertNotIn("reasoning_effort", request_payload(request))
+
+        stream = io.BytesIO(b'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n')
+        with mock.patch("urllib.request.urlopen", return_value=stream) as opened:
+            pieces = list(
+                llm.chat_stream(
+                    [{"role": "user", "content": "q"}],
+                    model="gemma4:cloud",
+                    base_url="https://ollama.com/v1",
+                    timeout=10,
+                    provider="ollama_cloud",
+                    api_key="sk-cloud",
+                )
+            )
+        self.assertEqual(pieces, ["hi"])
+        request = opened.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer sk-cloud")
+        self.assertNotIn("reasoning_effort", request_payload(request))
 
 
 class TimeoutTest(unittest.TestCase):

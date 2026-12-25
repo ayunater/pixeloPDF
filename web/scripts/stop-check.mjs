@@ -18,7 +18,7 @@ page.on('console', (message) => {
 })
 
 const saved = () =>
-  page.evaluate(() => JSON.parse(localStorage.getItem('capstone-rag.history') || '[]').length)
+  page.evaluate(() => JSON.parse(localStorage.getItem('pixelopdf.history') || '[]').length)
 
 await page.goto(base)
 await page.waitForSelector('.empty')

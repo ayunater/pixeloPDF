@@ -18,7 +18,7 @@ function hintFor(scope) {
   return scope ? `scope · ${scope}` : 'all documents'
 }
 
-const RECENT_KEY = 'capstone-rag.recent'
+const RECENT_KEY = 'pixelopdf.recent'
 const RECENT_MAX = 8
 
 // After Stop, the server keeps the session locked until the model produces its
@@ -475,10 +475,21 @@ export default function App() {
     if (snapshot.state === 'sending') return 'Sending the PDF to the local API…'
     if (snapshot.cancelling) return 'Cancelling after the current batch…'
     const name = snapshot.name || 'the PDF'
-    if (snapshot.stage === 'embedding' && snapshot.total > 0) {
-      return `Indexing ${name}… ${snapshot.percent}% (${snapshot.done}/${snapshot.total} chunks)`
+    const text = snapshot.phases?.text
+    const image = snapshot.phases?.image
+    const describe = (phase, what) => {
+      if (!phase) return `${what} queued`
+      if (phase.state === 'done') return `${what} done (${phase.total})`
+      if (phase.state === 'running') {
+        return phase.total > 0
+          ? `${what} ${phase.done}/${phase.total}`
+          : `${what} working`
+      }
+      if (phase.state === 'pending') return `${what} queued`
+      if (phase.state === 'skipped') return `${what} skipped`
+      return `${what} ${phase.state}`
     }
-    return `Indexing ${name}… reading and chunking`
+    return `Embedding ${name}… ${describe(text, 'text')} · ${describe(image, 'images')}`
   }
 
   const addPdf = useCallback(
@@ -489,7 +500,7 @@ export default function App() {
       setUploadNotice(null)
       setUpload({ name: file.name, state: 'sending', percent: 0, done: 0, total: 0 })
       setStatus({
-        text: `Indexing ${file.name}…`,
+        text: `Embedding ${file.name}…`,
         hint: 'sending the PDF to the local API',
         tone: 'idle',
       })
@@ -499,7 +510,10 @@ export default function App() {
             setUpload(snapshot)
             setStatus({
               text: indexLabel(snapshot),
-              hint: 'chunking and embedding on this machine',
+              hint:
+                snapshot.stage === 'visual'
+                  ? 'text embedded · encoding page images on this machine'
+                  : 'chunking and embedding text on this machine',
               tone: 'idle',
             })
           },
@@ -507,9 +521,12 @@ export default function App() {
         setDocuments(await fetchDocuments())
         setScope(added.id)
         setRoute('documents')
+        const visualSkipped = Boolean(added.visual?.unavailable)
         setStatus({
           text: `${added.id} added · ${added.pages} pages`,
-          hint: `${added.chunks} chunks · demo library kept`,
+          hint: visualSkipped
+            ? `${added.chunks} text chunks · page images skipped: no vision Python is ready · text-only search works · demo library kept`
+            : `${added.chunks} text chunks · ${added.pages} page images embedded · demo library kept`,
           tone: 'ok',
         })
       } catch (error) {

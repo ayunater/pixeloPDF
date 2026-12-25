@@ -1,15 +1,90 @@
 import { Icon } from './Icons'
 
+const PENDING_PHASE = { state: 'pending', done: 0, total: 0, percent: 0 }
+
+function phaseFor(upload, key) {
+  return upload?.phases?.[key] || PENDING_PHASE
+}
+
+function phaseDetail(phase, key, total) {
+  const count = (value) => value.toLocaleString()
+  if (phase.state === 'failed') return 'Stopped before finishing'
+  if (phase.state === 'cancelled') return 'Stopped; nothing was added'
+  if (phase.state === 'pending') {
+    return key === 'text'
+      ? 'Waiting for the PDF to be chunked'
+      : 'Waiting for text embedding to finish'
+  }
+  if (phase.state === 'running') {
+    if (phase.total > 0) {
+      return key === 'text'
+        ? `${count(phase.done)} of ${count(phase.total)} text chunks embedded on this machine`
+        : `${count(phase.done)} of ${count(phase.total)} page images embedded on this machine`
+    }
+    return key === 'text'
+      ? 'Embedding text chunks on this machine…'
+      : 'Embedding page images on this machine…'
+  }
+  if (key === 'text') {
+    return phase.total > 0
+      ? `${count(phase.total)} text chunks embedded`
+      : 'Text embedding finished'
+  }
+  return phase.total > 0
+    ? `${count(phase.total)} page images embedded`
+    : 'Image embedding finished'
+}
+
+function phaseBadge(phase) {
+  if (phase.state === 'done') return 'Done'
+  if (phase.state === 'running') {
+    return phase.total > 0 ? `${phase.percent}%` : 'Working…'
+  }
+  if (phase.state === 'failed') return 'Failed'
+  if (phase.state === 'cancelled') return 'Stopped'
+  return 'Queued'
+}
+
 function uploadStage(upload) {
   if (!upload) return ''
   if (upload.state === 'sending') return 'Sending the PDF to the local API…'
   if (upload.cancelling) {
-    return 'Stopping after the current chunk batch; the saved copy will be removed.'
+    return 'Stopping after the current embedding batch; the saved copy will be removed.'
   }
-  if (upload.stage === 'embedding' && upload.total > 0) {
-    return `${upload.done.toLocaleString()} of ${upload.total.toLocaleString()} chunks embedded on this machine`
-  }
-  return 'Reading and chunking the PDF…'
+  if (upload.stage === 'reading') return 'Reading and chunking the PDF…'
+  return 'Text and image embeddings are built on this machine.'
+}
+
+function uploadButtonLabel(upload) {
+  if (!upload) return 'Add PDF'
+  if (upload.state === 'sending') return 'Sending PDF…'
+  if (upload.cancelling) return 'Stopping…'
+  const text = phaseFor(upload, 'text')
+  const image = phaseFor(upload, 'image')
+  if (image.state === 'running') return 'Embedding images…'
+  if (text.state === 'running') return 'Embedding text…'
+  return 'Embedding PDF…'
+}
+
+function PhaseRow({ phaseKey, label, icon, phase }) {
+  const state = phase.state || 'pending'
+  return (
+    <li className={`embedphase ${state}`} data-phase={phaseKey}>
+      <span className="embedphaseicon" aria-hidden="true">
+        <Icon name={icon} size={16} />
+      </span>
+      <span className="embedphasebody">
+        <span className="embedphasehead">
+          <strong>{label}</strong>
+          <span className="embedphasestate">
+            {state === 'running' && <span className="spinner" />}
+            {phaseBadge(phase)}
+          </span>
+        </span>
+        <span className="embedphasedetail">{phaseDetail(phase, phaseKey)}</span>
+      </span>
+    </li>
+  )
 }
 
 export default function Documents({
@@ -26,8 +101,7 @@ export default function Documents({
 }) {
   const demo = documents.filter((doc) => doc.demo)
   const mine = documents.filter((doc) => !doc.demo)
-  const percent = upload?.total > 0 ? upload.percent : null
-  const percentLabel = percent !== null ? `${percent}%` : '…'
+  const buttonLabel = uploadButtonLabel(uploading ? upload : null)
 
   return (
     <div className="docspage">
@@ -41,7 +115,7 @@ export default function Documents({
         </div>
         <button type="button" className="primary" onClick={onAddPdf} disabled={uploading}>
           {uploading ? <span className="spinner light" /> : <Icon name="plus" size={16} />}
-          {uploading ? `Indexing ${percentLabel}` : 'Add PDF'}
+          {uploading ? buttonLabel : 'Add PDF'}
         </button>
       </header>
 
@@ -49,23 +123,22 @@ export default function Documents({
         <div className="uploadprogress" role="status" aria-live="polite">
           <div className="uploadprogresshead">
             <strong>{upload.name || 'PDF'}</strong>
-            <span>
-              {upload.cancelling ? 'stopping' : percent !== null ? `${percent}%` : 'starting'}
-            </span>
+            <span>{upload.cancelling ? 'stopping' : 'on this machine'}</span>
           </div>
-          <div
-            className="progressbar"
-            role="progressbar"
-            aria-label="Indexing progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent ?? undefined}
-          >
-            <span
-              className={percent === null ? 'pending' : ''}
-              style={{ width: percent === null ? '12%' : `${percent}%` }}
+          <ol className="embedphases" aria-label="Embedding stages">
+            <PhaseRow
+              phaseKey="text"
+              label="Text embedding"
+              icon="text"
+              phase={phaseFor(upload, 'text')}
             />
-          </div>
+            <PhaseRow
+              phaseKey="image"
+              label="Image embedding"
+              icon="image"
+              phase={phaseFor(upload, 'image')}
+            />
+          </ol>
           <div className="uploadprogressfoot">
             <span>{uploadStage(upload)}</span>
             <button
@@ -120,7 +193,7 @@ export default function Documents({
           disabled={uploading}
         >
           {uploading ? <span className="spinner" /> : <Icon name="plus" size={18} />}
-          <strong>{uploading ? `Indexing the PDF ${percentLabel}` : 'Add a PDF'}</strong>
+          <strong>{uploading ? buttonLabel : 'Add a PDF'}</strong>
           {!uploading && (
             <span>
               Chunked and embedded on this machine. The demo library keeps working and can still
@@ -141,7 +214,8 @@ export default function Documents({
           ))}
           {demo.length === 0 && (
             <p className="docnone">
-              The bundled index is missing. Build it with <code>python -m src.corpus --build</code>.
+              No demo documents are indexed yet. Rebuild the text index from Settings ? Index
+              maintenance (or run <code>pixeloPDF rebuild-text --force</code>).
             </p>
           )}
         </div>

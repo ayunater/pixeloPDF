@@ -38,7 +38,7 @@ class DetectTorchTest(unittest.TestCase):
         self.assertEqual(detect.choose(controllers, nvidia=False, override=""), "cpu")
 
     def test_environment_override_wins(self) -> None:
-        with mock.patch.dict("os.environ", {"CAPSTONE_RAG_VISION_TORCH": "cpu"}):
+        with mock.patch.dict("os.environ", {"PIXELOPDF_VISION_TORCH": "cpu"}):
             self.assertEqual(
                 detect.choose(
                     [{"Name": "Intel Arc", "DriverVersion": "32.0.101.9261"}],

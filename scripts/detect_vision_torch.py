@@ -2,7 +2,7 @@
 
 Prints one of ``xpu``, ``cuda`` or ``cpu``:
 
-* ``CAPSTONE_RAG_VISION_TORCH=xpu|cuda|cpu`` overrides the detection.
+* ``PIXELOPDF_VISION_TORCH=xpu|cuda|cpu`` overrides the detection.
 * NVIDIA: ``nvidia-smi`` is on PATH -> ``cuda`` (implemented, not measured on
   NVIDIA hardware in this project).
 * Intel Arc/Graphics with driver 32.0.101.9033 or newer -> ``xpu`` (the
@@ -66,7 +66,7 @@ def choose(
     override: str | None = None,
 ) -> str:
     if override is None:
-        override = os.environ.get("CAPSTONE_RAG_VISION_TORCH", "")
+        override = os.environ.get("PIXELOPDF_VISION_TORCH", "")
     wanted = override.strip().lower()
     if wanted in {"xpu", "cuda", "cpu"}:
         return wanted

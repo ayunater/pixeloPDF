@@ -6,14 +6,14 @@ REM
 REM PyTorch build is picked for the machine: Intel XPU when an Arc/Intel GPU
 REM has driver 32.0.101.9033 or newer, NVIDIA CUDA when nvidia-smi is present,
 REM otherwise CPU-only. If a GPU build installs but is not usable, it falls
-REM back to CPU. Override with CAPSTONE_RAG_VISION_TORCH=xpu^|cuda^|cpu.
+REM back to CPU. Override with PIXELOPDF_VISION_TORCH=xpu^|cuda^|cpu.
 
 setlocal EnableExtensions
 cd /d "%~dp0.."
 
 if not exist ".venv\Scripts\python.exe" (
     echo ERROR: .venv\Scripts\python.exe not found.
-    echo Run this from the capstone-rag project that already has the text pipeline.
+    echo Run this from the pixelopdf project that already has the text pipeline.
     goto fail
 )
 
@@ -26,8 +26,8 @@ if errorlevel 1 goto fail
 
 echo.
 set "TORCH_PLAN=cpu"
-if defined CAPSTONE_RAG_VISION_TORCH set "TORCH_PLAN=%CAPSTONE_RAG_VISION_TORCH%"
-if not defined CAPSTONE_RAG_VISION_TORCH (
+if defined PIXELOPDF_VISION_TORCH set "TORCH_PLAN=%PIXELOPDF_VISION_TORCH%"
+if not defined PIXELOPDF_VISION_TORCH (
     for /f "usebackq delims=" %%i in (`"%PY%" "scripts\detect_vision_torch.py"`) do set "TORCH_PLAN=%%i"
 )
 if /i not "%TORCH_PLAN%"=="xpu" if /i not "%TORCH_PLAN%"=="cuda" set "TORCH_PLAN=cpu"
@@ -37,8 +37,8 @@ call :install_torch
 if errorlevel 1 goto fail
 
 echo.
-echo [3/6] Installing Sentence Transformers with image support and peft
-"%PY%" -m pip install "sentence-transformers[image]>=6.0" peft
+echo [3/6] Installing Sentence Transformers with image support, peft and accelerate
+"%PY%" -m pip install "sentence-transformers[image]>=6.0" peft accelerate
 if errorlevel 1 goto fail
 
 echo.

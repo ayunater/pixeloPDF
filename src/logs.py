@@ -4,7 +4,7 @@ The packaged app is built with ``console=False``, so an exception that reaches
 the top level leaves no trace on screen and no file behind. This module is the
 one place that fixes that: call ``setup()`` once from ``desktop.main`` or
 ``server.main`` and every ``logging`` record lands in
-``%LOCALAPPDATA%\\capstone-rag\\logs\\app.log``.
+``%LOCALAPPDATA%\\pixelopdf\\logs\\app.log``.
 
 The file is capped at 1 MB with three backups. It is deliberately small: a log
 that grows without bound is another way to fill a student laptop's disk.

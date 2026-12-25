@@ -4,6 +4,7 @@ setlocal
 cd /d "%~dp0"
 
 if exist ".venv\Scripts\python.exe" (set "PY=.venv\Scripts\python.exe") else (set "PY=py")
+if defined PIXELOPDF_BUILD_PY set "PY=%PIXELOPDF_BUILD_PY%"
 
 call npm --version >nul 2>nul
 if errorlevel 1 (
@@ -21,7 +22,9 @@ popd
 
 "%PY%" -m pip install -r requirements.txt pyinstaller
 if errorlevel 1 goto :err
-"%PY%" -m PyInstaller --noconfirm capstone-rag.spec
+"%PY%" -m src.packaging --check
+if errorlevel 1 goto :err
+"%PY%" -m PyInstaller --noconfirm pixelopdf.spec
 if errorlevel 1 goto :err
 
 set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"

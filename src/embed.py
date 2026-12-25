@@ -331,22 +331,35 @@ def build_file(
 def build_all(
     *,
     out_dir: str | Path | None = None,
+    chunks_dir: str | Path | None = None,
     force: bool = False,
     model: str | None = None,
     batch_size: int = 128,
     quiet: bool = False,
+    on_document=None,
 ) -> dict:
-    """Every chunk file in the project, skipping the ones already up to date."""
-    files = sorted(paths.chunks_dir().glob("*.jsonl"))
+    """Every chunk file, skipping the ones already up to date.
+
+    ``chunks_dir`` and ``out_dir`` let a rebuild stage both chunk files and
+    vectors outside the live index and swap them in only once every file is
+    embedded. ``on_document(done, total, doc_id, status, index, error)`` is
+    called after each file so a background job or the app CLI can report
+    progress.
+    """
+    source_dir = Path(chunks_dir) if chunks_dir is not None else paths.chunks_dir()
+    files = sorted(source_dir.glob("*.jsonl"))
     if not files:
-        raise EmbedError("no chunk files; run `python -m src.corpus --build` first")
+        raise EmbedError(
+            "no chunk files are available; rebuild the text index from the app "
+            "or run the pixeloPDF rebuild-text command"
+        )
 
     model_name = model or settings.get("embed_model")
     started_all = time.perf_counter()
     built = cached = total = 0
     total_chunks = 0
 
-    for chunks_path in files:
+    for position, chunks_path in enumerate(files, start=1):
         doc = chunks_path.stem
         started = time.perf_counter()
         state = {"next": 0}
@@ -356,15 +369,22 @@ def build_all(
                 if not quiet:
                     print(f"  {doc}: {done}/{size}", flush=True)
                 state["next"] = done + max(size // 4, 1)
+                if on_document is not None:
+                    on_document(position - 1, len(files), doc, "running", None, None)
 
-        index, status = build_file(
-            chunks_path,
-            out_dir=out_dir,
-            force=force,
-            model=model_name,
-            batch_size=batch_size,
-            progress=show,
-        )
+        try:
+            index, status = build_file(
+                chunks_path,
+                out_dir=out_dir,
+                force=force,
+                model=model_name,
+                batch_size=batch_size,
+                progress=show,
+            )
+        except EmbedError as exc:
+            if on_document is not None:
+                on_document(position, len(files), doc, "failed", None, str(exc))
+            raise
         elapsed = time.perf_counter() - started
         built += status == "built"
         cached += status == "cached"
@@ -375,6 +395,8 @@ def build_all(
                 f"{doc:28} {index.size:>5} chunks  {index.dim:>4}d  "
                 f"{elapsed:6.1f}s  {status}"
             )
+        if on_document is not None:
+            on_document(position, len(files), doc, status, index, None)
 
     megabytes = sum(
         vectors_path(chunk_file, out_dir).stat().st_size

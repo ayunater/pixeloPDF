@@ -67,11 +67,17 @@ class ChatSession:
         detailed: bool = False,
         index: SearchIndex | None = None,
         hybrid: bool | None = None,
+        visual=None,
     ) -> None:
         self.doc_id = doc_id
         self.detailed = detailed
         self.hybrid = hybrid
         self.index = index if index is not None else load_index()
+        if visual is None:
+            from src.retrieval import VisualService
+
+            visual = VisualService()
+        self.visual = visual
         self.turns: list[tuple[str, str]] = []
         # The server can receive two asks for one tab (double-click, two windows
         # sharing a session id). One answer at a time keeps the turns in order
@@ -104,6 +110,7 @@ class ChatSession:
                 history=self.history(),
                 on_text=on_text,
                 hybrid=self.hybrid,
+                visual=self.visual,
             )
             self.turns.append((question, answer.text))
             return answer

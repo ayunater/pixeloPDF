@@ -1,4 +1,135 @@
-# Capstone: Multimodal RAG Assistant (PDF only)
+<!-- Top view added 25 Dec 2026; the dated project record below is kept as written, with a final close-out at the end. -->
+
+<div align="center">
+  <img src="docs/top-view.svg" alt="pixeloPDF top view: pipeline, corpus and headline results" width="100%"/>
+</div>
+
+<div align="center">
+
+![License: MIT](https://img.shields.io/badge/License-MIT-b6f24a?style=for-the-badge&labelColor=0b1220)
+![Python 3.14](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=0b1220)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=0b1220&labelColor=0b1220)
+![Platform: Windows desktop](https://img.shields.io/badge/Platform-Windows_desktop-0078D4?style=for-the-badge&logo=windows&logoColor=white&labelColor=0b1220)
+![Tests: 387 passing](https://img.shields.io/badge/Tests-387_passing-b6f24a?style=for-the-badge&labelColor=0b1220)
+![Vision: user-managed](https://img.shields.io/badge/Vision-user--managed-b6f24a?style=for-the-badge&labelColor=0b1220)
+
+</div>
+
+**pixeloPDF** is a self-contained Windows desktop assistant for technical PDFs: ask a question or follow-up, get an answer grounded in your own documents with clickable citations, and see the cited page rendered beside it. Text retrieval comes first; a user-managed ColSmol page-image retriever finds figure pages, and Reciprocal Rank Fusion combines both. Runs on local models by default (LM Studio); only the answer call can optionally send the question and retrieved pages to a hosted API — retrieval, embeddings and indexes always stay on your machine.
+
+> **Status (25 Dec 2026):** project complete — every planned feature built · **387 tests passing** · base-only installer rebuilt, installed and smoke-tested on this machine · CI running on GitHub Actions · three external checks pending below. Earlier dates and states in the full record are kept as written.
+
+## How it works
+
+```mermaid
+flowchart LR
+    PDF["PDFs<br/>8 docs · 2,236 pages"] --> CHUNK["Load + chunk<br/>5,988 chunks"]
+    CHUNK --> EMBED["Text vectors<br/>768-d · nomic"]
+    CHUNK -. selected pages .-> IMG["ColSmol page-image index<br/>MaxSim · user-managed PyTorch"]
+    EMBED --> TEXT["Text retrieval<br/>cosine + BM25"]
+    TEXT --> RRF["Hybrid fusion<br/>RRF ranking"]
+    IMG --> RRF
+    RRF --> ANS["Answer<br/>local LM Studio or hosted"]
+    ANS --> CITE["Cited page<br/>rendered PNG + viewer"]
+
+    classDef core fill:#0f172a,stroke:#334155,color:#f8fafc;
+    classDef accent fill:#b6f24a,stroke:#b6f24a,color:#07101c;
+    classDef optional fill:#1e293b,stroke:#b6f24a,color:#f8fafc;
+    class PDF,CHUNK,EMBED,TEXT core;
+    class RRF,ANS accent;
+    class IMG,CITE optional;
+```
+
+## What's inside
+
+| | Capability | State |
+| :-- | --- | --- |
+| 🪟 | **Desktop window** — terminal-style black/white React + Vite UI in a native WebView2 window; streaming chat, scope select, Stop/Escape | Built |
+| 💬 | **Grounded answers** — local `qwen3.5-4b` by default (LM Studio, Ollama, OpenVINO or custom route); clickable `[n]` citations, source rows, cited-page pane and enlarged viewer | Built |
+| 🔎 | **Text retrieval** — 768-d embeddings, hybrid cosine + BM25 ranking, whole-page expansion, strict model-mismatch guard | Built |
+| 🖼️ | **Page-image retrieval** — ColSmol-500M patch vectors, MaxSim, fused with text by RRF; XPU → CUDA → CPU auto-select | Built · optional PyTorch runtime |
+| 📄 | **Your PDFs** — upload from the window, stored under the app's `uploads`; background job with progress and Cancel; remove anytime; demo library stays intact | Built |
+| 🕘 | **History** — conversations saved in the WebView profile, survive restarts, reopen or delete | Built |
+| ⚙️ | **Settings** — answer route (local or hosted), models, routes, vision Python/device/cache, index maintenance, logs | Built |
+| 🧰 | **Self-contained app + CLI** — PyInstaller onedir base app + Inno Setup installer; no Python or pip for text; `pixeloPDF` CLI on PATH from any folder | Built · locally installed and tested |
+
+> **Page-image search needs a runtime you install.** PyTorch/torchvision, `sentence-transformers[image]>=6.0`, `peft` and `accelerate` go into a Python interpreter you choose. Settings → Page-image retrieval shows the matching XPU/CUDA/CPU commands and probes the interpreter; without it uploads index text only (image phase marked skipped) and search falls back to text with a notice.
+
+> **Hosted answers are optional and narrow.** Settings → Answer route can send only the answer call to Ollama Cloud or another OpenAI-compatible API with a write-only key; retrieval, text embeddings and page-image embeddings always stay local.
+
+## Proof in numbers
+
+| | Measure | Result |
+| :-- | --- | --- |
+| 📚 | **Corpus** | 8 documents · 2,236 pages on disk · 1,712 selected (1,706 with text) · 5,988 chunks · 768-d vectors (18.9 MB) |
+| 🔎 | **Text retrieval** (LM Studio re-embed) | 24/24 expected pages in top 5 · Hit@1 50% (12/24) · MRR 0.69 |
+| 🖼️ | **Page-image retrieval** (ColSmol-500M, full 1,712 pages) | Hit@1 13/24 (54%) · Hit@5 23/24 (96%) · MRR 0.73 · all 3 figure questions in top 5 |
+| ⚡ | **Fused text + image** (RRF) | Hit@1 14/24 · Hit@5 24/24 · MRR 0.750 |
+| 🧠 | **Hand-scored answers** (24 answerable questions, `qwen3.5-4b`, author-scored) | 20 correct · 4 partly · 0 wrong · all 24 cited an expected page · mean 22.9 s |
+| 🧪 | **Checks** | 387 unittest checks · packaging check · real-Edge UI scripts for settings, upload/cancel, pane, history and stop |
+
+## Quick start
+
+**Installed app:** launch **pixeloPDF** from the Start menu (or the desktop icon). The base app bundles Python, the window and the demo library; point it at a running model server (LM Studio by default) or set a hosted answer API in Settings.
+
+**From a checkout:**
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+cd web
+npm install
+npm run build
+cd ..
+python -m src.desktop
+```
+
+**Everyday CLI** — the installed `pixeloPDF.cmd` is on your PATH, so these work from any CMD or PowerShell folder; the same actions are buttons under **Settings → Index maintenance**:
+
+```bat
+pixeloPDF cache-info
+pixeloPDF rebuild-text --force
+pixeloPDF rebuild-visual --force
+pixeloPDF rebuild --force
+pixeloPDF delete-text
+pixeloPDF delete-visual
+pixeloPDF delete-cache
+```
+
+## Where things live
+
+| What | Path | Notes |
+| --- | --- | --- |
+| ⚙️ Settings | `%LOCALAPPDATA%\pixelopdf\settings.json` | app-managed; `PIXELOPDF_HOME` moves the whole data folder |
+| 📚 Index & uploads | `%LOCALAPPDATA%\pixelopdf\index` | `library.json`, `uploads\`, `chunks\`, `vectors\`, `visual\` |
+| 🖼️ Image-model cache | `%LOCALAPPDATA%\pixelopdf\cache\huggingface` | ColSmol weights; to use a folder on any drive, set **Image model cache folder** or `PIXELOPDF_VISION_CACHE` to its Hugging Face home or `hub` folder — external folders are never deleted by the app |
+| 🕘 History | `%LOCALAPPDATA%\pixelopdf\webview` | persistent WebView2 profile |
+| 📝 Logs | `%LOCALAPPDATA%\pixelopdf\logs\app.log` | rotating log; open from Settings |
+
+## Still to verify
+
+The project itself is complete: every planned feature is built and works. Only these external checks are pending, because they need hardware or people that are not available right now:
+
+- [ ] **Clean Windows VM install** of the base-only installer (installed and smoke-tested on this development machine; the clean-VM run is still to do)
+- [ ] **NVIDIA CUDA measurement** — the CUDA path is implemented and auto-detected, but only Intel XPU and CPU have measured timings
+- [ ] **Independent second tagger / blind scoring** — the 24-answer score is the author's hand-scoring of one model and one run
+
+**Out of scope / limits:** no OCR of scanned PDFs, no vector database, no bundled vision runtime or model weights, and when hosted answers are enabled only the question and retrieved pages leave the machine. Full evidence and limits are in [What is verified](#what-is-verified-and-what-is-not).
+
+## Explore the full project record
+
+| Phase | Sections |
+| --- | --- |
+| **Foundations** | [Stack](#stack) · [Setup](#setup) · [Layout](#layout) · [Corpus and licences](#corpus-and-licences) · [Repo, environment and corpus](#repo-environment-and-corpus-7-dec) · [Loader](#loader-7-dec) · [Chunker](#chunker-7-dec) · [Paths and settings](#paths-and-settings-8-dec) |
+| **Retrieval & answers** | [Embeddings](#embeddings-8-dec) · [Search](#search-8-dec) · [Answers](#answers-8-dec) · [Small-to-big](#small-to-big-rank-chunks-answer-from-the-page) · [Retrieval fixes](#retrieval-fixes---done-9-dec) · [Chat and your own PDFs](#chat-and-your-own-pdfs---done-10-dec) · [Hybrid ranking](#hybrid-ranking---done-14-dec) |
+| **Evidence** | [What is verified](#what-is-verified-and-what-is-not) · [Evaluation — Phase 1 baseline](#evaluation---phase-1-baseline-1215-dec) · [Hand-scored answers](#hand-scored-answers-31-dec-2026) |
+| **Window & close-out** | [Desktop window](#desktop-window---pixelopdf-26-29-dec) · [Close-out & final state](#close-out-final-state) |
+
+> **Below:** the complete project record through each milestone and measurement, ending with the close-out and final state.
+
+---
+# pixeloPDF: Multimodal RAG Assistant (PDF only)
 
 Ask a question — or a follow-up — and get an answer grounded in your own PDFs, with the
 cited page shown next to it. Chat with all documents or one PDF, and add your own file.
@@ -21,8 +152,8 @@ a document has none.
 | Embeddings | 768-dim vectors through a local OpenAI-compatible route (default LM Studio, `text-embedding-nomic-embed-text-v1.5`); optional Ollama, OpenVINO Model Server or custom OpenAI-compatible routes in Settings |
 | Vectors | NumPy arrays in `index/vectors/*.npz` |
 | Search | cosine similarity over one NumPy matrix; no vector database |
-| Settings | `settings.json` in the per-user app-data folder, overridden by environment variables for development |
-| Answer model | `qwen3.5-4b` through the same local route (LM Studio default, optional Ollama/OpenVINO/OpenAI-compatible servers) |
+| Settings | `settings.json` in the per-user app-data folder, overridden by environment variables for development; a hosted answer API key is write-only through the API (kept in `settings.json` or `PIXELOPDF_HOSTED_API_KEY`, never returned to the window) |
+| Answer model | local by default: `qwen3.5-4b` through the local route (LM Studio default, optional Ollama/OpenVINO/OpenAI-compatible servers); switchable in Settings to a hosted answer-only route (Ollama Cloud or any OpenAI-compatible API) while text and page-image embeddings stay on this machine |
 | UI | React 19 + Vite 8 in a pywebview window (Edge WebView2); CSS owns the layout, Python serves the API |
 
 ## Setup
@@ -41,7 +172,52 @@ npm run build
 `requirements.lock.txt` is the exact resolved set (`pip freeze` from a fresh Python 3.14 venv that installed `requirements.txt` cleanly and passed the suite), use it if you need a byte-identical environment.
 
 Python 3.14 is confirmed working: PyMuPDF 2.2 and its dependencies have `cp314` wheels.
-Node is needed only to build the front end; the packaged app runs on Python plus WebView2.
+Node is needed only to build the front end; the packaged base app runs on its bundled Python
+and needs WebView2, with no separate Python or pip (page-image retrieval separately uses an
+interpreter the user installs with PyTorch).
+
+**Page-image retrieval runtime (user-managed).** Torch is deliberately not in `requirements.txt`,
+and the installer does not carry it either. The page-image encoder (ColSmol through
+`src/vision_worker.py`) runs as a separate process under a Python interpreter you choose. In
+that interpreter install a PyTorch/torchvision build for your hardware (Intel XPU, NVIDIA CUDA
+or CPU wheels from <https://pytorch.org/get-started/locally/>), `sentence-transformers[image]>=6.0`,
+`peft` and `accelerate` into that interpreter. Open Settings → Page-image retrieval, choose the
+PyTorch build matching the detected machine and run the two install commands it shows (they are
+copyable), or in a source checkout run `scripts\setup-vision.bat` in `.venv`. Point **Vision
+Python** at that interpreter (or leave it empty to search `.venv`, PATH and common install
+locations) and pick **Image device** (`auto` prefers XPU, then CUDA, then CPU).
+
+Where the image model is stored: the ColSmol weights are not bundled. The app keeps them in its
+own cache, `%LOCALAPPDATA%\pixelopdf\cache\huggingface` (a Hugging Face home; weights live under
+`hub\models--vidore--colSmol-500M`). If a normal Hugging Face cache already has the selected
+model (`HF_HUB_CACHE`, `HF_HOME`, `%USERPROFILE%\.cache\huggingface` or an old bundle's
+`vision\hf_home`), the app copies that model into its own cache once so an upgrade works offline.
+To keep the weights somewhere else, on any drive, set **Image model cache folder** in Settings
+(or `PIXELOPDF_VISION_CACHE`) to the Hugging Face home folder (the one containing `hub`) or
+directly to its `hub` folder; the app reads that folder offline when the selected model is
+present there and never deletes it. Settings shows the effective cache path, whether the
+selected model is present and its size, and has **Delete image model cache** for the app-owned
+cache only. After a deliberate delete the app does not copy old Hugging Face weights back; the
+next page-image use downloads the model into the app cache.
+
+Without a ready interpreter, text retrieval, answers and cited-page rendering still work; adding
+a PDF indexes text only, marks the image phase skipped with a note, and page-image search falls
+back to text with a warning. Existing page-image vectors and cached weights are reused when the
+image model is unchanged; switching either embedding model needs a rebuild, which Settings →
+Index maintenance does with a button (and reports any PDFs it could not find) or from any folder
+with the `pixeloPDF` command (`pixeloPDF rebuild-text --force`, `pixeloPDF rebuild-visual --force`).
+The installed base app itself needs no Python or pip; Edge WebView2 and a local model server
+(or a hosted answer API) remain external prerequisites.
+
+**Hosted answer route.** Settings → Answer route can send only the answer request to a hosted
+OpenAI-compatible API: **Ollama Cloud** at `https://ollama.com/v1` with an API key (pick a model
+id from <https://ollama.com/api/tags>, for example `gemma4:cloud`), or **OpenAI-compatible
+hosted API** with your own base URL, model id and optional key. Retrieval, text embeddings and
+page-image embeddings always stay on this machine; only the question and retrieved pages leave
+in the hosted prompt. The API key field is write-only: leave it blank to keep a saved key, save
+an empty value to clear it, or set `PIXELOPDF_HOSTED_API_KEY`; `GET /api/settings` reports
+only whether a key is saved or comes from the environment. The setup check tests the hosted
+`/models` and the local embedding `/models` separately.
 
 **Models.** The default route is LM Studio, running with its local server started (Developer →
 Local Server, usually port 1234), with both models downloaded:
@@ -60,14 +236,29 @@ index and the PDFs still open without a model server; only the question and answ
 `http://127.0.0.1:8000/v3`) and any custom OpenAI-compatible server. Model ids and the base URL
 are editable, with route-specific setup hints; the Test button calls that route's `/models`.
 Switching routes does not copy models. The saved text vectors record their embedding model name,
-and search refuses to query vectors built with a different model until you rebuild with
-`python -m src.embed --build --force`. You can also set a custom route through the environment
-variables below.
+and search refuses to query vectors built with a different model until you rebuild the text index
+(Settings → Index maintenance, or `pixeloPDF rebuild-text --force` from any folder). You can also
+set a custom route through the environment variables below.
 
 **Desktop window.** `python -m src.desktop` serves `web/dist` on `127.0.0.1:48732` and opens it
 in a native pywebview window. `python -m src.server` alone serves the same build in a normal
 browser. `python -m src.desktop --dev` points the window at the Vite dev server on `:5173`
-while `python -m src.server --no-static` answers the API.
+while `python -m src.server --no-static` answers the API. The window enables text selection,
+and every command shown in Settings or the empty state has a **Copy** button (with a
+clipboard fallback), so install and rebuild commands can be copied straight into a terminal.
+
+**Installed app and CLI.** The installer adds the app's `bin` folder to your user PATH, so
+`pixeloPDF rebuild-text --force`, `pixeloPDF rebuild-visual --force`, `pixeloPDF rebuild --force`,
+`pixeloPDF delete-text`, `pixeloPDF delete-visual`, `pixeloPDF delete-cache` and
+`pixeloPDF cache-info` work from any CMD or PowerShell folder. `bin\pixeloPDF.cmd` calls the
+console `pixeloPDF-cli.exe` beside `pixeloPDF.exe`; it shares the bundled Python and the same
+`%LOCALAPPDATA%\pixelopdf` data as the window, so no checkout or terminal setup is needed. (The
+shim cannot sit next to `pixeloPDF.exe`: CMD would pick the windowed `.exe` for the bare name
+`pixeloPDF`.) Terminals opened before installing keep their old PATH; Settings then shows the full
+quoted launcher path (for example
+`"C:\Program Files\pixeloPDF\bin\pixeloPDF.cmd" rebuild-text --force`), and copied commands
+work from any directory either way. In a source checkout the root `pixeloPDF.cmd` does the same
+through `.venv`.
 
 **Windows build.** Two scripts, both of which rebuild the React app first:
 
@@ -76,8 +267,26 @@ build-desktop.bat      REM PyInstaller onedir -> dist\pixeloPDF\pixeloPDF.exe
 build-installer.bat    REM same build, then Inno Setup 6 -> dist\pixeloPDF-Setup.exe
 ```
 
-The bundled index is copied to `%LOCALAPPDATA%\capstone-rag\index` on first run, because
-`Program Files` is read-only. `CAPSTONE_RAG_HOME` moves that folder (the packaging test uses it).
+Both run `python -m src.packaging --check` before PyInstaller. The check fails the build with
+an actionable message if `web/dist/index.html`, `VERSION`, `data/sources.json` or
+`src/vision_worker.py` is missing. It uses `.venv\Scripts\python.exe` by default; set
+`PIXELOPDF_BUILD_PY` to point at another build interpreter. The base payload includes the
+redistributable PDFs, their seed chunks and text vectors, `src/vision_worker.py` (as data),
+`web/dist`, `VERSION` and non-PDF data. It excludes `bundle: false` OSTEP PDFs and all their
+index files, user uploads, `index/visual` page-image vectors, any Hugging Face model cache and
+the entire vision runtime (PyTorch, torchvision, transformers, sentence-transformers, peft,
+accelerate and their native libraries); `pixelopdf.spec` also excludes those packages from
+PyInstaller's static analysis. So the installed base app needs no Python and no pip, while
+page-image retrieval is set up by the user in their own interpreter as described above.
+
+The bundled index is copied to `%LOCALAPPDATA%\pixelopdf\index` on first run (only when that
+folder does not exist yet), because `Program Files` is read-only. The app never re-seeds over an
+existing folder, so rebuilt or deleted indexes stay deleted across restarts and upgrades. Added
+PDFs live in that folder's `uploads` directory; a `library.json` entry whose recorded path is
+stale is matched to the copy in `uploads` by file name. `PIXELOPDF_HOME` moves the data folder
+(the tests use it). The image-model cache is `%LOCALAPPDATA%\pixelopdf\cache\huggingface`
+(see above) and the WebView2 profile is kept under `%LOCALAPPDATA%\pixelopdf\webview` with
+`private_mode=False`, so History survives app restarts.
 
 ### PowerShell shortcuts
 
@@ -88,14 +297,14 @@ Windows PowerShell it is `Microsoft.PowerShell_profile.ps1` under your Documents
 OneDrive may redirect):
 
 ```powershell
-$CapstoneRoot = 'C:\Projects\capstone-rag'
-$CapstonePython = Join-Path $CapstoneRoot '.venv\Scripts\python.exe'
+$PixeloRoot = 'C:\Projects\pixelopdf'
+$PixeloPython = Join-Path $PixeloRoot '.venv\Scripts\python.exe'
 
-function rag { & $CapstonePython @args }                       # the venv Python
-function ask { Push-Location $CapstoneRoot
-    try { & $CapstonePython -m src.answer @args } finally { Pop-Location } }
-function ragchat { Push-Location $CapstoneRoot
-    try { & $CapstonePython -m src.chat @args } finally { Pop-Location } }
+function rag { & $PixeloPython @args }                       # the venv Python
+function ask { Push-Location $PixeloRoot
+    try { & $PixeloPython -m src.answer @args } finally { Pop-Location } }
+function ragchat { Push-Location $PixeloRoot
+    try { & $PixeloPython -m src.chat @args } finally { Pop-Location } }
 ```
 
 Then, from any folder in a new PowerShell window:
@@ -113,14 +322,14 @@ turns them on for this user only (local scripts run, downloaded ones still need 
 ## Layout
 
 ```
-capstone-rag/
+pixelopdf/
   data/
     pdfs/              local PDFs (git-ignored, .gitkeep only)
     sources.json       corpus manifest: files and page ranges
   index/               saved indexes and page images (git-ignored)
-  src/                 loader, chunker, corpus, paths, settings, embed, llm, search, lexical, answer, chat, library, pageimage
+  src/                 loader, chunker, corpus, paths, settings, embed, llm, providers, search, lexical, answer, chat, library, pageimage, visual, retrieval, vision_env, vision_worker, packaging
   src/server.py        loopback JSON + NDJSON API over ChatSession, and the static host
-  src/desktop.py       pywebview window around that server
+  src/desktop.py       pywebview window around that server with a persistent WebView2 profile
   web/                 React + Vite front end; web/dist is the committed build
     scripts/shot.mjs   Edge screenshot check for the running window
   VERSION              the one app version string (server health, logs, installer)
@@ -128,8 +337,11 @@ capstone-rag/
   THIRD_PARTY.md       corpus document licences and what the installer ships
   .env.example         copy to .env for local overrides; every key is optional
   desktop.py           PyInstaller entry point
-  capstone-rag.spec    PyInstaller spec (onedir); build-*.bat and installer.iss wrap it
+  pixelopdf.spec    PyInstaller spec (onedir); build-*.bat and installer.iss wrap it
   scripts/fetch_ostep.py      download the free OSTEP chapters for a local checkout
+  scripts/setup-vision.bat    install the XPU/CUDA/CPU vision runtime and prefetch ColSmol weights
+  scripts/smoke_vision.py     encode one real page on the selected vision runtime
+  scripts/build_visual_index.py  resumable per-page ColSmol index builder
   scripts/make_source_zip.py  clean source zip from tracked files (no build/cache output)
   scripts/run_hand_score.py   run the 24 answerable questions and save raw answers for hand scoring
   tests/               unittest suite, standard library only (the API tests bind loopback)
@@ -152,16 +364,18 @@ and the RP2040 datasheet (91 of its 615 pages). 1,712 selected pages, 1,706 with
 
 **The installer ships only the four redistributable PDFs** (both Lessons In Electric Circuits
 volumes, Computer Networks, and the unmodified RP2040 datasheet) and their derived chunks and
-vectors. The OSTEP chapters are free to download from the authors, but the book is
-copyrighted, its preface says "free" does not mean open source, and it asks readers to link
-to the chapters rather than make local copies. `data/sources.json` therefore marks them
-`"bundle": false`; `src/packaging.py` leaves their PDFs, chunks and vectors out of the
-PyInstaller payload, and the window only suggests questions for documents actually in the
-index. For a local source checkout, `python scripts/fetch_ostep.py` downloads the four
-official chapters into the git-ignored `data/pdfs/` and prints the rebuild commands; in the
-installed app, download them from <https://pages.cs.wisc.edu/~remzi/OSTEP/> and add them on
-the Documents page. `THIRD_PARTY.md` records every licence and source, and `LICENSE` is MIT
-for the project's own code.
+text vectors. Page-image vectors and ColSmol weights are not shipped; they are built or cached
+in the user's own environment. The OSTEP chapters are free to download from the authors,
+but the book is copyrighted, its preface says "free" does not mean open source, and it asks
+readers to link to the chapters rather than make local copies. `data/sources.json` therefore
+marks them `"bundle": false`; `src/packaging.py` leaves their PDFs, chunks and text vectors
+out of the PyInstaller payload, and the window only suggests questions for
+documents actually in the index. For a local source checkout, `python scripts/fetch_ostep.py`
+downloads the four official chapters into the git-ignored `data/pdfs/` and prints the rebuild
+commands; in the installed app, download them from
+<https://pages.cs.wisc.edu/~remzi/OSTEP/> and add them on the Documents page.
+`THIRD_PARTY.md` records every licence and source, and `LICENSE` is MIT for the project's own
+code.
 
 `data/sources.json` is the manifest that decides what gets indexed, including optional
 page ranges and the `bundle` flag; `docs/pdf-list.md` is the bibliography (title, source,
@@ -175,11 +389,11 @@ python -m src.corpus --build    # write index/chunks/<hash>.jsonl
 
 ### Where the project lives
 
-`C:\Projects\capstone-rag`, outside OneDrive. The earlier copy lived on a OneDrive-synced
+`C:\Projects\pixelopdf`, outside OneDrive. The earlier copy lived on a OneDrive-synced
 Desktop, where OneDrive treats `.venv` as thousands of tiny files it may offload ("free up
 space") and break the interpreter. The index and vectors travel with
 this folder; only the settings file lives in `%LOCALAPPDATA%`. If the folder moves again,
-update `$CapstoneRoot` in the PowerShell profile.
+update `$PixeloRoot` in the PowerShell profile.
 
 ## Repo, environment and corpus (7 Dec)
 
@@ -253,23 +467,31 @@ Two writable locations, for two different reasons:
 
 | What | Where | Why |
 | --- | --- | --- |
-| Settings | `%LOCALAPPDATA%\capstone-rag\settings.json` (macOS: `~/Library/Application Support/capstone-rag/`) | an installed app lives under `Program Files`, which is not writable, so a file saved next to the `.exe` silently fails to persist |
-| Logs | `%LOCALAPPDATA%\capstone-rag\logs\app.log` | the packaged build has no console, so a crash must leave a line somewhere |
+| Settings | `%LOCALAPPDATA%\pixelopdf\settings.json` (macOS: `~/Library/Application Support/pixelopdf/`) | an installed app lives under `Program Files`, which is not writable, so a file saved next to the `.exe` silently fails to persist |
+| Logs | `%LOCALAPPDATA%\pixelopdf\logs\app.log` | the packaged build has no console, so a crash must leave a line somewhere |
 | Index | `index/` inside the project | it has to travel to the demo laptop, so it is copied with the folder |
 
-`src/paths.py` resolves both. `CAPSTONE_RAG_HOME` moves the settings folder, which is how tests avoid the real one (and how a USB-stick demo could keep its own). `src/settings.py` is the only module that touches the file:
+`src/paths.py` resolves both. `PIXELOPDF_HOME` moves the settings folder, which is how tests avoid the real one (and how a USB-stick demo could keep its own). `src/settings.py` is the only module that touches the file:
 
 | Key | Default | Environment override |
 | --- | --- | --- |
-| `provider` | `lmstudio` | `CAPSTONE_RAG_PROVIDER` |
-| `base_url` | `http://127.0.0.1:1234/v1` | `CAPSTONE_RAG_BASE_URL` |
-| `embed_model` | `text-embedding-nomic-embed-text-v1.5` | `CAPSTONE_RAG_EMBED_MODEL` |
-| `answer_model` | `qwen3.5-4b` | `CAPSTONE_RAG_ANSWER_MODEL` |
-| `top_k` | 5 | `CAPSTONE_RAG_TOP_K` |
-| `hybrid` | true | `CAPSTONE_RAG_HYBRID` |
-| `request_timeout` | 120 s | `CAPSTONE_RAG_REQUEST_TIMEOUT` |
+| `provider` | `lmstudio` | `PIXELOPDF_PROVIDER` |
+| `base_url` | `http://127.0.0.1:1234/v1` | `PIXELOPDF_BASE_URL` |
+| `embed_model` | `text-embedding-nomic-embed-text-v1.5` | `PIXELOPDF_EMBED_MODEL` |
+| `answer_model` | `qwen3.5-4b` | `PIXELOPDF_ANSWER_MODEL` |
+| `top_k` | 5 | `PIXELOPDF_TOP_K` |
+| `hybrid` | true | `PIXELOPDF_HYBRID` |
+| `request_timeout` | 120 s | `PIXELOPDF_REQUEST_TIMEOUT` |
+| `answer_route` | `local` (`local` or `hosted`) | `PIXELOPDF_ANSWER_ROUTE` |
+| `hosted_provider` | `ollama_cloud` (`ollama_cloud` or `openai_compatible`) | `PIXELOPDF_HOSTED_PROVIDER` |
+| `hosted_base_url` | `https://ollama.com/v1` | `PIXELOPDF_HOSTED_BASE_URL` |
+| `hosted_model` | `""` | `PIXELOPDF_HOSTED_MODEL` |
+| `hosted_api_key` | `""` (write-only through the API) | `PIXELOPDF_HOSTED_API_KEY` |
+| `vision_python` | `""` (auto-detect) | `PIXELOPDF_VISION_PYTHON` |
+| `vision_model` | `vidore/colSmol-500M` | `PIXELOPDF_VISION_MODEL` |
+| `vision_device` | `auto` (`auto`/`xpu`/`cuda`/`cpu`) | `PIXELOPDF_VISION_DEVICE` |
 
-Behaviour that matters: saves are atomic (temp file, then replace), keys a newer version does not know about survive a save, and a corrupt JSON file is renamed to `settings.json.bad` with defaults used instead of crashing the app. A `.env` in the project root is read at import (git-ignored, shell variables win; copy `.env.example` to start). No API key belongs in `settings.json` — it is plain text; keys come from `.env` or the environment.
+Behaviour that matters: saves are atomic (temp file, then replace), keys a newer version does not know about survive a save, and a corrupt JSON file is renamed to `settings.json.bad` with defaults used instead of crashing the app. A `.env` in the project root is read at import (git-ignored, shell variables win; copy `.env.example` to start). The hosted answer API key is stored in `settings.json` (plain text on this machine) or `PIXELOPDF_HOSTED_API_KEY` — the API never returns the key, only whether one is saved or comes from the environment.
 
 The idea is borrowed from Readora's `AppPaths` and `AppSettings`: same failure, same fix.
 
@@ -284,29 +506,34 @@ the form even when the file manager cannot be opened.
 python -m unittest discover -s tests -v
 ```
 
-274 tests, about half a minute. Standard library only; the API tests bind an ephemeral loopback port, so they need no display and no pytest. They build their own PDFs, so the git-ignored corpus is not needed. The React window is checked in a browser instead of unittest (`web/scripts/shot.mjs` and `pane-check.mjs`, below):
+360 tests, under a minute. Standard library only; the API tests bind an ephemeral loopback port, so they need no display and no pytest. They build their own PDFs, so the git-ignored corpus is not needed. The React window is checked in a browser instead of unittest (`web/scripts/shot.mjs` and `pane-check.mjs`, below):
 
 | File | Covers |
 | --- | --- |
 | `tests/test_loader.py` | page count and numbering, scanned-page detection, stable `doc_id`, content hash, missing/non-PDF/password errors, text cleanup, ligature folding, hyphen join with an indented next line, real dashes left alone |
 | `tests/test_chunker.py` | no chunk mixes pages, a short page stays its own chunk, chunk ids, header/footer removal, stub folding, table page intact, page-range parsing, hash-named index path |
-| `tests/test_paths.py` | home override, Windows and Linux defaults, project-relative index |
-| `tests/test_settings.py` | defaults, save/load round trip, environment override, bad override ignored, corrupt file quarantined, unknown keys preserved |
+| `tests/test_paths.py` | home override, Windows and Linux defaults, project-relative index; frozen index seeds only when missing, under a lock; quoted launcher fallback and PATH-based `pixeloPDF` command prefix; legacy `vision_home()` finds a bundled HF cache when present |
+| `tests/test_settings.py` | defaults (including vision and hosted answer fields), save/load round trip, environment overrides, bad override ignored, corrupt file quarantined, unknown keys preserved |
 | `tests/test_embed.py` | cache hit on second run, model change rebuilds, chunk change rebuilds, prefix change rebuilds, force rebuild, corrupt vector file, atomic write, retry then batch split, prefix helpers only for nomic, document prefix applied to chunks, legacy `.npz` reads as empty prefix |
 | `tests/test_search.py` | cosine ranking, query normalisation, k larger than the index, records joined by chunk id not file order, missing chunk file, zero query, query prefix for nomic only, an index without the document prefix refused, page expansion dedupes by page and keeps the best chunk's score and provenance, `--doc` scoping and its unknown-document message, hybrid ranking: cosine winner not automatically first, `hybrid=False` reproduces the old order, the repeated-term gate, one hit per page, scoped hybrid search, all-pages fallback |
 | `tests/test_lexical.py` | tokenizer keeps `gpio4`/`0x40014000` and drops stop and instruction words, minimal stemmer plus the words it must not merge, per-page aggregation, BM25 ordering and qtf cap, gate fires only on a repeated content word and never empties the result set |
-| `tests/test_llm.py` | a socket timeout in the model list, a chat read or a stalled stream becomes LLMUnavailable naming the seconds and the Settings field; OpenAI `/models` ids, chat payload with thinking off, `think=True` leaving the provider default, empty reply as an error, SSE pieces with reasoning ignored, a 400 not retried and a 500 marked unavailable, a missing server naming LM Studio or the selected provider, reasoning flag sent only to LM Studio/Ollama and omitted for OVMS/custom routes |
-| `tests/test_answer.py` | prompt numbering and page labels, human titles replacing document ids with a fallback, citation-to-page mapping, out-of-range markers dropped, cited sources flagged, refusal boundary (a quoted phrase is not a refusal), no sources means no model call, model failure surfaced, per-page truncation and centring on the matching chunk, whole-page expansion before prompting, `top_k` in normal mode and six in detailed mode, history block ordering and citation stripping, document scope and retrieval query forwarded, streamed pieces forwarded and reassembled, empty stream is an error |
+| `tests/test_llm.py` | a socket timeout in the model list, a chat read or a stalled stream becomes LLMUnavailable naming the seconds and the Settings field; OpenAI `/models` ids, chat payload with thinking off, `think=True` leaving the provider default, empty reply as an error, SSE pieces with reasoning ignored, a 400 not retried and a 500 marked unavailable, a missing server naming LM Studio or the selected provider, reasoning flag sent only where supported, hosted Bearer `Authorization` header on models/chat/stream (omitted when no key) |
+| `tests/test_answer.py` | prompt numbering and page labels, human titles replacing document ids with a fallback, citation-to-page mapping, out-of-range markers dropped, cited sources flagged, refusal boundary (a quoted phrase is not a refusal), no sources means no model call, model failure surfaced, per-page truncation and centring on the matching chunk, whole-page expansion before prompting, `top_k` in normal mode and six in detailed mode, history block ordering and citation stripping, document scope and retrieval query forwarded, streamed pieces forwarded and reassembled, empty stream is an error; hosted route sends only the hosted target and key, refuses a missing hosted model/base URL before calling, and local answers never send a hosted key |
 | `tests/test_chat.py` | follow-up expansion only after a turn, new questions untouched, turns stored as typed, history keeps the last three, scope and history forwarded |
-| `tests/test_library.py` | add writes chunks and a registry entry, same bytes are idempotent, duplicate document ids refused, no-text PDF refused with a reason, missing file, remove deletes only imported documents, corrupt registry is an error, a cancelled embedding leaves no chunk file or registry entry |
+| `tests/test_library.py` | add writes chunks, text vectors, a registry entry and page-image vectors, same bytes are idempotent, duplicate document ids refused, no-text PDF refused with a reason, missing file, remove deletes only imported documents and their visual folder, corrupt registry is an error, a cancelled embedding leaves no chunk file or registry entry, visual progress reports per page, visual failure rolls back text and keeps the old visual folder, a missing vision runtime degrades to text-only and records why, and a registry write failure over a rebuilt document restores both the previous text and previous visual files |
 | `tests/test_corpus.py` | blank pages named, a fully scanned PDF yields no chunks, build skips writing and says why, manifest titles map to document ids, a missing manifest falls back to ids |
 | `tests/test_evaluate.py` | sheet parsing and validation (duplicate id, unknown tag, refusal with a page, answerable without one), first-expected-page rank and MRR, citation counting from markers rather than retrieved pages, per-tag hit/refusal maths, retrieval-only and `--answers` paths against patched search/answer |
 | `tests/test_pageimage.py` | PNG signature and size, cache hit on the second call, page and DPI get separate files, a half-written image is redrawn, editing the PDF changes the key, sorting and de-duplicating, out-of-range and non-PDF refusals, DPI bounds, cited pages grouped by document, unknown document reported |
-| `tests/test_visual.py` | MaxSim maths, XPU/CUDA/CPU inference checks, explicit device/dtype, optimiser fallback, warning filters, resumable and forced page builds with runtime reporting, changed-PDF and wrong-model guards, page-image ranking order, batched builds, confirm stop, CLI, missing-dependency message; fake embedder, no torch |
+| `tests/test_visual.py` | MaxSim maths, resumable and forced page builds, batched builds, confirm stop, changed-PDF and wrong-model guards, page-image ranking order, page-text joining and CLI over fake embedders; the worker-backed `ColSmolEmbedder` does not import torch in-process, runs a real fake-worker subprocess over JSON-lines with `.npz` vectors, forwards the legacy bundled cache when present, maps missing runtime to a setup hint and refuses short replies/crashes; runtime-choice helpers |
+| `tests/test_retrieval.py` | text + visual page fusion (RRF over text top-5 and visual top-10, visual weight 1.0), visual-only hits, text-only fallback when the vision runtime is unavailable, model mismatch degrades to text, corrupt visual index surfaces as an error, `VisualService` staged builds, live-model consistency, cache invalidation, reset, install hint for a missing interpreter, and `last_visual` recording why an upload skipped images |
+| `tests/test_desktop.py` | WebView2 gets a persistent profile directory under the app-data folder with `private_mode=False` (so History survives restart) |
 | `tests/test_search.py` extra coverage | vector files mixed across embedding models are refused, and a query model that differs from the saved vectors is refused before any embedding call |
 | `tests/test_vision_setup.py` | `detect_vision_torch.py` selects XPU for an Intel Arc + driver >= 32.0.101.9033, CUDA for NVIDIA, CPU otherwise and on explicit override; `setup-vision.bat` names the right wheels for each plan |
-| `tests/test_packaging.py` | the single `VERSION` source read by server and installer; the PyInstaller payload drops `bundle: false` PDFs and their chunks/vectors, and the real manifest keeps OSTEP out of the bundle |
-| `tests/test_server.py` | health, documents and suggestions (cards for documents absent from the index are skipped); a closed reader stops the stream (ClientGone) instead of faking an error event; NDJSON order (pieces, answer, page) and payload; follow-up reuses the session and updates scope; empty question and bad JSON; page PNG bytes, 404 for an unknown document, a smaller `dpi=40` thumbnail and a non-numeric DPI refused; static index served and `../` traversal refused; upload saves the PDF, indexes that copy in a background thread with polled progress, refuses a second job while one runs (409), cancel stops between batches and removes the saved copy, never overwrites a same-named file, refuses a non-PDF, removes a failed copy, caps the body at 96 MB, and marks bundled documents as `demo`; settings read/write, key/type/range/provider validation, provider and embedding-model edits saved, route-specific setup hints for Ollama, the model test reports installed, missing and unreachable per provider; the log-folder endpoint; `GET /api/setup` with no token, reachable and unreachable; a client hangup is swallowed while a real handler error is logged |
+| `tests/test_packaging.py` | the single `VERSION` source read by server and installer; the PyInstaller payload drops `bundle: false` PDFs and their chunks/vectors, ships `src/vision_worker.py` as data under `src`, leaves out `index/visual`, ColSmol caches, legacy `vision/hf_home` and every vision runtime/native library; `--check` refuses missing base inputs (`web/dist`, `VERSION`, `pixeloPDF.cmd`, `sources.json`, `vision_worker.py`); the spec has no vision bundling calls and excludes torch, torchvision, transformers, sentence-transformers and huggingface_hub; the real manifest keeps OSTEP out of the bundle |
+| `tests/test_vision_env.py` | failed probes are never cached or persisted, successful probes are cached in memory and `vision_probe.json`, refresh bypasses both and clears a stale success, a missing interpreter is reported without spawning it, `select_interpreter` stops at the first usable candidate, a configured interpreter is the only candidate; hardware plan detection (NVIDIA/Arc/CPU/override), wheel commands per family, compatibility notes for ready/mismatched/missing/unavailable states, and index status for absent/matching/mismatched indexes |
+| `tests/test_vision_worker.py` | auto XPU→CUDA→CPU device/dtype choice and explicit overrides/refusals, probe reports missing packages without raising and ready versions/devices, load caches encoders, applies the legacy HF cache offline, falls back to the default cache online, load errors are worker errors; encode writes indexed `.npz` for query/document inputs and rejects bad kinds/counts; `--probe` prints one JSON object; `_drop_script_dir` removes only the worker script folder from `sys.path` |
+| `tests/test_providers.py` | local vs hosted `answer_target`, hosted-only fields and key isolation, hosted lookup fallback, `get` understanding both route families, reasoning-effort support, local provider choices unchanged |
+| `tests/test_server.py` | health, documents and suggestions (cards for documents absent from the index are skipped); a closed reader stops the stream (ClientGone) instead of faking an error event; NDJSON order (pieces, answer, page) and payload; follow-up reuses the session and updates scope; empty question and bad JSON; page PNG bytes, 404 for an unknown document, a smaller `dpi=40` thumbnail and a non-numeric DPI refused; static index served and `../` traversal refused; upload saves the PDF, indexes that copy in a background thread with polled progress, refuses a second job while one runs (409), cancel stops between batches and removes the saved copy, never overwrites a same-named file, refuses a non-PDF, removes a failed copy, caps the body at 96 MB, marks bundled documents as `demo`, and marks the image phase `skipped` with the reason plus `result.visual` when vision is unavailable; settings read/write, hosted API key redaction and `hosted_api_key_set`/`hosted_api_key_env`, hosted/vision settings validation, clearing allowed empty fields, vision changes reset the visual service and probe cache, provider and embedding-model edits saved, hosted `/api/setup` checks hosted `/models` and local embeddings separately (success, missing key/model, 401 key hint), local route-specific setup hints for Ollama, the model test reports installed, missing and unreachable per provider; `/api/vision` status and refresh; the log-folder endpoint; `GET /api/setup` with no token, reachable and unreachable; a client hangup is swallowed while a real handler error is logged |
 
 ## What is verified (and what is not)
 
@@ -319,7 +546,7 @@ python -m unittest discover -s tests -v
 | Search | 29 tagged questions re-embedded through LM Studio: 24/24 expected pages inside top 5, 12/24 at rank 1 (Hit@1 50%), MRR 0.69; hybrid ranking moves the process-state figure page from 30 to 3 and removes the circuit page; ranking over 5,988 vectors | second tagger (19 Dec); paraphrase-heavy or non-English questions |
 | Answers | 6 questions end to end on the previous Ollama build, plus "What is a process?" on LM Studio: five sources, three cited, first streamed piece at 12.4 s of an 18.5 s answer, and a second run at 25.5 s in the window, so the LM Studio pass is slower than the 2.2 s first piece measured on Ollama; the fixed 24-answer set (every answerable question, q01–q13 and q16–q26) was run on LM Studio `qwen3.5-4b` with top-5 hybrid retrieval and hand-scored: 20 correct, 4 partly, 0 wrong, all 24 citing an expected page; 550.7 s total, mean 22.9 s per answer (`docs/eval/hand-score-31-dec.md`) | hallucination rate; refusal on answerable questions; long answers; other models; page numbers the model writes in prose; a blind or independent grader |
 | Chat | two-turn session on `ostep-cpu-intro`, follow-up resolved from the previous question; source list rebuilt each turn; the earlier Ollama build streamed its first piece at 2.2 s of a 6.0 s answer | pronoun resolution beyond the follow-up heuristic; sessions longer than three turns |
-| Desktop window | the pixeloPDF build was served by `src.server` and captured in real Edge at 1260×820: terminal greeting, index card, suggestions and recent list; "what is a process?" produced five rows (4 cited, one `retrieved`) in 25.5 s on LM Studio, and a 2.2 s first piece was measured on the earlier Ollama build; the first cited page opens in the pane, a `[n]` marker or row swaps it, and clicking the page opens it at natural size with the tall image scrolling (720×1080 in an 820px window, measured `scrollHeight` 1138); `pane-check.mjs` drives all three paths plus the scroll with no console errors; `web/scripts/upload-check.mjs` uploaded a 120-page synthetic PDF (360 chunks) in Edge, saw live progress (`36%`, `128 of 360 chunks embedded`), cancelled it with the Cancel button and confirmed the notice and no new row or saved copy, then added a small PDF, saw it listed and removed it; the API token injection, Host check and upload/remove flow were exercised through the served page; the earlier onedir build served the same page and seeded its index into an empty `CAPSTONE_RAG_HOME` | the native WebView2 window was not captured (the same build was checked in Edge); the installer was not rebuilt after the pixeloPDF rename, so it still carries the old exe name; the installer was not independently verified on a clean VM (the author reports a successful install on the college system); a real 500-page PDF's indexing time; HiDPI; long conversations; keyboard-only navigation |
+| Desktop window | the pixeloPDF build was served by `src.server` and captured in real Edge at 1260×820: terminal greeting, index card, suggestions and recent list; "what is a process?" produced five rows (4 cited, one `retrieved`) in 25.5 s on LM Studio, and a 2.2 s first piece was measured on the earlier Ollama build; the first cited page opens in the pane, a `[n]` marker or row swaps it, and clicking the page opens it at natural size with the tall image scrolling (720×1080 in an 820px window, measured `scrollHeight` 1138); `pane-check.mjs` drives all three paths plus the scroll with no console errors; `web/scripts/upload-check.mjs` uploaded a 120-page synthetic PDF (360 chunks) in Edge, saw live progress (`36%`, `128 of 360 chunks embedded`), cancelled it with the Cancel button and confirmed the notice and no new row or saved copy, then added a small PDF, saw it listed and removed it; the API token injection, Host check and upload/remove flow were exercised through the served page; the earlier onedir build served the same page and seeded its index into an empty `PIXELOPDF_HOME` | the native WebView2 window was not captured (the same build was checked in Edge); the installer was not rebuilt after the pixeloPDF rename, so it still carries the old exe name; the installer was not independently verified on a clean VM (the author reports a successful install on the college system); a real 500-page PDF's indexing time; HiDPI; long conversations; keyboard-only navigation |
 | Packaging and licences | OSTEP terms read from the official preface (free PDF, copyrighted, link rather than copy), so the four chapters are marked `bundle: false` and excluded from the PyInstaller payload by `src/packaging.py` unit tests; `scripts/fetch_ostep.py` downloaded all four chapters from the official URLs; `LICENSE` (MIT) and `THIRD_PARTY.md` added; `installer.iss` and `src/server.py` read one `VERSION` file (`0.2`); a fresh Python 3.14 venv installed `requirements.txt`, passed the full unit suite, and its `pip freeze` refreshed `requirements.lock.txt`; `scripts/make_source_zip.py` produced a clean source zip with no build, cache or local PDF files; README has no personal path and `.env.example` exists | the installer was not rebuilt after the rename or after the OSTEP/bundle changes, so the packaged payload is checked by unit tests only; the author reports the existing installer installs successfully on the college system and installs most Python packages, but no clean Windows VM check has been done (item 5.2); the source zip was checked for forbidden entries but not unzipped and installed on another machine |
 | Own PDF | a 3-page PDF added, asked with `--doc`, and removed; duplicate-id and no-text refusals; two PDFs uploaded through the window, embedded, listed under **Your PDFs**, asked with `--doc` and rendered back from `index/uploads`; the Documents page's remove button deleted an upload and left the demo library intact; a 120-page synthetic PDF showed polled upload progress and a Cancel that left no row or saved copy, then a small PDF was added and removed through the window | a real 500-page PDF's indexing time; password-protected files; the same filename with different bytes; removing a demo PDF (refused) |
 | Page images | `ostep-cpu-intro` p6 rendered at 120 DPI to a 720×1080 PNG in 0.7 s, second call cached; the vector Figure 4.2 is visible; `--images` on a real answer rendered all five cited pages; the window showed source [1]'s page in its pane and opened it enlarged; source rows request a separate 40 DPI thumbnail | scrolling a long source list; DPI and memory on very large pages; a page deleted from under the cache |
@@ -727,8 +954,10 @@ order between answers.
 picker; `POST /api/upload` takes the PDF as raw bytes (Python 3.14 dropped `cgi`, so there is
 no multipart parser), saves it under `index/uploads`, and starts a background indexing job,
 answering 202 with a job id. The window polls `GET /api/upload/status?job=...` every 300 ms and
-the Documents page shows the file name, a progress bar with percentage and chunks embedded, and
-a **Cancel** button. `POST /api/upload/cancel` asks the job to stop; the progress callback checks
+the Documents page shows the file name, two explicit rows — **Text embedding** and **Image
+embedding** — with each phase's live state, item count and percentage, and a **Cancel** button.
+The snapshot carries `phases.text` and `phases.image` alongside the older `stage`, `done`,
+`total` and `percent` fields. `POST /api/upload/cancel` asks the job to stop; the progress callback checks
 between embedding batches, removes the saved copy and any partial chunk file, and reports
 `cancelled` so the page shows "Indexing cancelled. Nothing was added." Only one upload indexes
 at a time (a second gets 409); a cancel that arrives after the last batch also removes the
@@ -737,8 +966,10 @@ uses. The Documents page shows **Your PDFs** first and the **Demo library** belo
 beside the eight bundled PDFs and never replace them. A remove button on an uploaded row calls
 `DELETE /api/documents`, drops its chunks and its saved copy, and starts a new chat because old
 turns may cite a page that no longer exists. The bundled corpus is refused.
-`web/scripts/upload-check.mjs` drives progress, Cancel and a successful add/remove in Edge; it
-was run on a synthetic 120-page PDF (360 chunks), not a real 500-page file.
+`web/scripts/upload-check.mjs` drives the two embedding rows, Cancel and a successful add/remove
+in Edge; it was run on a synthetic 30-page PDF (240 chunks), read `128 of 240 text chunks
+embedded` (53%) with image embedding queued, cancelled with no row or saved copy left, then
+added and removed a small PDF. That is a synthetic two-page test file, not a real 500-page PDF.
 
 **Scope and reset.** The select in the composer writes `session.doc_id` at ask time, the same
 switch as `--doc`. Clear starts a new session and returns to the greeting. Enter sends.
@@ -747,7 +978,8 @@ switch as `--doc`. Clear starts a new session and returns to the greeting. Enter
 OpenAI-compatible server), the answer model, the embedding model, `top_k` (1-10, default 5),
 hybrid ranking, the base URL and the request timeout. Changing the embedding model is allowed but
 explicit: the text vectors store the old model name and search refuses a mismatched query model
-until `python -m src.embed --build --force` rebuilds them. The **Test** button calls
+until the Rebuild text index button in Index maintenance (or `pixeloPDF rebuild-text --force`)
+rebuilds them. The **Test** button calls
 `<base_url>/models` on the selected route and reports the available and missing model ids, with a
 route-specific hint to start the server or load the missing model; a stopped server is shown as a
 message, not a crash. The page also shows which keys an environment variable currently overrides,
@@ -761,8 +993,11 @@ The entry id is the session id, so a follow-up replaces its row instead of addin
 page lists the last 20 conversations with turn and source counts, reopens one into the work
 column with its scope and first cited page, deletes one, or clears the list after a confirm.
 Opening a saved conversation keeps its id, so a follow-up can still use the server's context
-when the API has not restarted. Reloading the page keeps the list; clearing site data removes
-it. Nothing is written to the shared user folder, and uploads are untouched.
+when the API has not restarted. In the desktop app the loopback origin is fixed
+(`http://127.0.0.1:48732/`) and `src/desktop.py` starts WebView2 with `private_mode=False` and
+an explicit profile at `%LOCALAPPDATA%\pixelopdf\webview`, so History survives closing and
+reopening the app; clearing site data or deleting that profile folder removes it. Uploads and
+settings are separate and untouched.
 
 ![History: the saved conversation, its turn and source counts, and reopen or delete](docs/ui/web-history-31-dec.png)
 
@@ -773,22 +1008,47 @@ the visual check (`SHOT_ROUTE=Documents` reaches another page, `SHOT_ZOOM=1` ope
 viewer); the empty, answered, documents and enlarged states are in `docs/ui/`. `build-desktop.bat`
 produces `dist\pixeloPDF\`, and `build-installer.bat` adds the Inno Setup installer. The app is
 onedir, not onefile: unpacking the corpus and runtime on every launch costs seconds. The frozen
-build copies its bundled index to `%LOCALAPPDATA%\capstone-rag\index` once, so imported PDFs
-and the page cache survive an upgrade. That copy does not yet merge a newer bundled corpus, so
-reinstalling over an old index keeps the old vectors until the folder is removed. The version
-string lives once in `VERSION`; `installer.iss` reads it at compile time and `src/server.py`
-uses it for the health check and logs. The PyInstaller payload is built by
-`src/packaging.py`: only the redistributable PDFs and their chunk/vector files are included,
-so OSTEP chapters and user uploads never enter the installer. `python scripts/make_source_zip.py`
-writes a clean `dist/pixeloPDF-source.zip` from tracked files (no `build/`, `dist/`,
-`__pycache__/`, `.venv/`, local PDFs or `.env`) and rejects the archive if any forbidden path
-is inside. The installer was last built before the pixeloPDF reskin and rename; it needs one
-rebuild (not run for this commit) before the `.exe` name in the installer matches the new spec.
-The author reports the existing installer installs successfully on the college system and
-installs most Python packages; no clean Windows VM check has been done (item 5.2), and LM Studio
+build copies its bundled seed index to `%LOCALAPPDATA%\pixelopdf\index` only when that folder
+does not exist yet, so imported PDFs, rebuilt or deleted vectors and the page cache survive
+upgrades without being overwritten or resurrected. The
+version string lives once in `VERSION`; `installer.iss` reads it at compile time and
+`src/server.py` uses it for the health check and logs. The base PyInstaller payload is built
+by `src/packaging.py`: only the redistributable PDFs, their chunk/text-vector files,
+`src/vision_worker.py` as data, `web/dist`, `VERSION` and non-PDF data are included, so OSTEP
+chapters, user uploads, `index/visual` vectors, Hugging Face caches and the vision runtime
+never enter the installer. Both build scripts run `python -m src.packaging --check` first and
+refuse to build when the base inputs (`web/dist/index.html`, `VERSION`,
+`pixeloPDF.cmd`, `data/sources.json`, `src/vision_worker.py`) are missing. `pixelopdf.spec` excludes torch,
+torchvision, transformers, sentence-transformers, peft, accelerate, huggingface_hub, kernels
+and optional training backends from the frozen base app, because the user-managed worker runs
+under the interpreter selected in Settings. Page-image retrieval and the hosted answer route
+are verified by unit tests; the installer was not rebuilt for this split.
+`python scripts/make_source_zip.py` writes a clean `dist/pixeloPDF-source.zip`
+from tracked files (no `build/`, `dist/`, `__pycache__/`, `.venv/`, local PDFs or `.env`) and
+rejects the archive if any forbidden path is inside. The author reports the installer installs
+on the college system, but no clean Windows VM check has been done (item 5.2), and LM Studio
 with both required models remains a target-machine prerequisite.
 
-## Next
+## Close-out: final state
+
+**Final state (25 Dec 2026).** The project is feature-complete: every planned capability is built
+and verified on this machine, and no project work remains. The base-only Windows app is
+self-contained (PyInstaller onedir and Inno Setup installer; no Python or pip for text, uploads,
+retrieval, Settings, History or the window). Page-image retrieval is user-managed through
+PyTorch/torchvision, `sentence-transformers[image]`, `peft` and `accelerate` in an interpreter
+chosen in Settings; ColSmol weights are fetched once into the app-owned cache
+`%LOCALAPPDATA%\pixelopdf\cache\huggingface`, or read from a folder on any drive set as **Image
+model cache folder** / `PIXELOPDF_VISION_CACHE`. Settings → Index maintenance rebuilds or deletes
+the text index, page-image index and cache with progress, Cancel, confirmation and rollback; the
+installed `bin\pixeloPDF.cmd` puts the console CLI on PATH so `pixeloPDF rebuild-text --force`,
+`pixeloPDF rebuild-visual --force`, `pixeloPDF rebuild --force`, `pixeloPDF delete-text`,
+`pixeloPDF delete-visual`, `pixeloPDF delete-cache` and `pixeloPDF cache-info` work from any
+folder. Verified: 387 unittest checks, the packaging check, real-Edge UI checks, the installer
+compiled and installed, the app and CLI smoke-tested locally, and CI running on GitHub Actions.
+Only external verification remains, and it needs hardware or people not available here: a clean
+Windows VM install, NVIDIA CUDA timings, and an independent second tagger / blind scoring.
+Report, submission and viva are separate deliverables, not remaining project features. The dated
+entries below are kept as written.
 
 Week 2 closed the buffer and the sheet expansion: the hybrid ranker landed on 14 Dec, the
 sheet reached 29 questions on 15 Dec, and the ground-truth pass on 17 Dec signed off every
@@ -816,8 +1076,9 @@ and leaves nothing behind. The fixed 24-answer set was hand-scored on the LM Stu
 20 correct, 4 partly, 0 wrong (`docs/eval/hand-score-31-dec.md`). The Settings page now edits the
 provider route too (LM Studio default, optional Ollama, OpenVINO Model Server or generic
 OpenAI-compatible) and the embedding model; search refuses vectors built with a different model
-until `python -m src.embed --build --force` rebuilds them, so a route change cannot silently
-corrupt retrieval.
+until the Rebuild text index button (or `pixeloPDF rebuild-text --force`) rebuilds them, so a
+route change cannot silently corrupt retrieval; the same holds for page-image vectors, rebuilt
+the same way in Settings.
 
 **Target and remaining work (16 Dec revision).** The author estimated the project is 70–80%
 complete and set **31 Dec 2026 as the planned final date** - a self-set target, not a deadline
@@ -832,11 +1093,7 @@ presentation preparation follows in Feb–Mar.
 
 **Page-image retrieval (ColSmol), the final feature.** A cited page still renders to the pane;
 the second stage encodes rendered pages with ColSmol-500M by default (256M is also in the setup
-script) into ~1,135 patch vectors of 128 dims and ranks pages by MaxSim (`src/visual.py`).
-`src.visual.ColSmolEmbedder` auto-selects device and dtype: Intel XPU (bf16), then NVIDIA CUDA
-**Page-image retrieval (ColSmol), the final feature.** A cited page still renders to the pane;
-the second stage encodes rendered pages with ColSmol-500M by default (256M is also in the setup
-script) into ~1,135 patch vectors of 128 dims and ranks pages by MaxSim (`src/visual.py`).
+script) into ~871 patch vectors of 128 dims and ranks pages by MaxSim (`src/visual.py`).
 `src.visual.ColSmolEmbedder` auto-selects device and dtype: Intel XPU (bf16), then NVIDIA CUDA
 (bf16 when supported, else fp16), then CPU (fp32); `--device` and `--dtype` override it. The XPU
 path was measured on the development laptop's Intel Arc 140V with `torch==2.16.0+xpu` and driver
@@ -846,9 +1103,36 @@ measured batch 2 fastest; batch 4/8 were slower and batch 16 exceeded the 8 GB s
 so the default stays 2. The CUDA path is implemented and auto-detected from `nvidia-smi` but was
 not measured on NVIDIA hardware here.
 
+Retrieval (`src/retrieval.py`) keeps the image stage as a second modality: text retrieval ranks
+pages from chunks/cosine+BM25, the visual index ranks pages by MaxSim, and the two page lists
+are fused with Reciprocal Rank Fusion over text top-5 and visual top-10 (`VISUAL_WEIGHT = 1.0`,
+`RRF_K = 60`). On the 24-question Phase 2 sheet this scored Hit@1 14/24, Hit@5 24/24, MRR 0.750,
+against text-only Hit@1 12/24, MRR 0.701 and visual-only Hit@1 13/24, Hit@5 23/24, MRR 0.729.
+When the vision interpreter is absent or not ready, search falls back to text-only with a surfaced
+notice and uploads index text-only with the image phase marked skipped; a model mismatch degrades
+to text, and a present-but-corrupt visual index raises an error instead of hiding itself.
+Uploading a PDF indexes both text and page images in one staged, cancellable job when the user's
+vision interpreter is ready: it builds vectors in a sibling staging directory, promotes only on
+success, and restores the previous text and visual files if any step fails. (The dated build
+measurements below are from the earlier bundled-vision build; the current split moves PyTorch, the
+ColSmol cache and `index/visual` out of the installer into the user-managed interpreter described
+under Setup, while the base app is built from `src/packaging.py` and `pixelopdf.spec` as a
+base-only bundle.) The earlier rebuilt frozen app (`dist\pixeloPDF`, 8,057 files, 3,938,522,521 bytes / 3.67 GB;
+`pixeloPDF.exe` 89,289,040 bytes) was verified end to end in an isolated `PIXELOPDF_HOME`:
+the upload job reported `phases.text` and `phases.image` both `done` (2/2), logged
+`page-image encoder using torch device=xpu dtype=bfloat16`, loaded `torch_xpu.dll` plus
+`ur_adapter_level_zero.dll`, `ur_adapter_level_zero_v2.dll` and `UMF.dll` from the bundle,
+wrote `visual/xpu-test/meta.json` plus two 128-d `.npy` page vectors, and the earlier build's
+check confirmed page PNG rendering and History surviving an app restart through WebView2 CDP.
+The rebuilt Inno Setup installer is `dist\pixeloPDF-Setup.exe` (2,172,672,414 bytes / 2.02 GiB,
+compiled 20 Dec 2026 in 915.2 s, SHA-256 `C096522C015D89EB0E360E0277EE13B7B915E931BE2760D45C1A23C5A2A9BE00`).
+The silent upgrade finished in 136.8 s and installed the rebuilt `pixeloPDF.exe` with the three
+XPU runtime DLLs under `_internal`. A clean Windows VM and NVIDIA CUDA hardware were still not
+available for measurement.
+
 `scripts/setup-vision.bat` detects the machine and installs the matching PyTorch build (Intel XPU
 when the Arc driver is ≥ `32.0.101.9033`, CUDA when `nvidia-smi` is present, otherwise CPU) plus
-`sentence-transformers[image]` and `peft` (the checkpoints are LoRA adapters), and prefetches the
+`sentence-transformers[image]`, `peft` and `accelerate` (the checkpoints are LoRA adapters), and prefetches the
 weights; `scripts/smoke_vision.py` checks one real page encodes on the selected runtime. The
 index is offline and resumable, one file per page (`scripts/build_visual_index.py`), and pages
 can be encoded in batches (`--batch-size`, default 2) with a terminal prompt

@@ -261,6 +261,37 @@ class AnswerTest(unittest.TestCase):
         self.assertEqual(search.call_args.args[0], "what states can a process be in? what about blocked?")
         self.assertEqual(search.call_args.kwargs["doc_id"], "ostep-cpu-intro")
 
+    def test_visual_service_hits_are_fused_with_the_text_hits(self) -> None:
+        page_hit = PageHit(
+            chunk_id="doc:3:1",
+            doc_id="doc",
+            page=3,
+            text="diagram page text",
+            score=2.0,
+        )
+        visual = mock.Mock()
+        visual.search_components.return_value = ("visual-index", "visual-embedder")
+        with mock.patch("src.answer.search_pages", return_value=HITS) as search, \
+             mock.patch("src.answer.retrieve_pages", return_value=[page_hit]) as fuse, \
+             mock.patch("src.answer.llm.chat", return_value="x [1]"):
+            answer = ask("q", doc_id="doc-a", visual=visual)
+
+        visual.search_components.assert_called_once_with()
+        self.assertEqual(search.call_args.kwargs["k"], 5)
+        self.assertEqual(fuse.call_args.args[0], "q")
+        self.assertEqual(
+            fuse.call_args.kwargs,
+            {
+                "k": 5,
+                "text_hits": HITS,
+                "visual": "visual-index",
+                "visual_embedder": "visual-embedder",
+                "index": None,
+                "doc_id": "doc-a",
+            },
+        )
+        self.assertEqual([source.page for source in answer.sources], [3])
+
     def test_streaming_passes_pieces_on_and_keeps_the_whole_text(self) -> None:
         pieces: list[str] = []
 
@@ -280,6 +311,69 @@ class AnswerTest(unittest.TestCase):
                 ask("q", hits=HITS, on_text=lambda piece: None)
 
         blocking.assert_not_called()
+
+    # -- hosted answer route -------------------------------------------------
+
+    def hosted(self, **changes):
+        config = {
+            **settings.DEFAULTS,
+            "answer_route": "hosted",
+            "hosted_provider": "ollama_cloud",
+            "hosted_base_url": "https://ollama.com/v1/",
+            "hosted_model": "gemma4:cloud",
+            "hosted_api_key": "sk-cloud",
+            "provider": "ollama",
+            "base_url": "http://127.0.0.1:11434/v1",
+            "embed_model": "nomic-embed-text",
+        }
+        config.update(changes)
+        return config
+
+    def test_hosted_answer_uses_only_the_hosted_target_and_sends_its_key(self) -> None:
+        config = self.hosted()
+        with mock.patch("src.answer.settings.load", return_value=config), \
+             mock.patch("src.answer.document_titles", return_value={}), \
+             mock.patch("src.answer.llm.chat", return_value="x [1]") as chat:
+            answer = ask("q", hits=HITS)
+
+        self.assertEqual(answer.model, "gemma4:cloud")
+        self.assertEqual(chat.call_args.kwargs["base_url"], "https://ollama.com/v1")
+        self.assertEqual(chat.call_args.kwargs["provider"], "ollama_cloud")
+        self.assertEqual(chat.call_args.kwargs["api_key"], "sk-cloud")
+        self.assertEqual(chat.call_args.kwargs["model"], "gemma4:cloud")
+
+        # Streaming (the window's path) goes to the same hosted target.
+        with mock.patch("src.answer.settings.load", return_value=config), \
+             mock.patch("src.answer.document_titles", return_value={}), \
+             mock.patch("src.answer.llm.chat_stream", return_value=iter(["x [1]"])) as stream:
+            ask("q", hits=HITS, on_text=lambda piece: None)
+        self.assertEqual(stream.call_args.kwargs["provider"], "ollama_cloud")
+        self.assertEqual(stream.call_args.kwargs["api_key"], "sk-cloud")
+        self.assertEqual(stream.call_args.kwargs["base_url"], "https://ollama.com/v1")
+
+    def test_hosted_answer_refuses_missing_model_or_base_url_before_calling(self) -> None:
+        for changes, fragment in (
+            ({"hosted_model": ""}, "no hosted answer model"),
+            ({"hosted_base_url": ""}, "no base URL"),
+        ):
+            with self.subTest(changes=changes):
+                with mock.patch(
+                    "src.answer.settings.load", return_value=self.hosted(**changes)
+                ), mock.patch("src.answer.llm.chat") as chat:
+                    with self.assertRaises(llm.LLMError) as caught:
+                        ask("q", hits=HITS)
+                self.assertIn(fragment, str(caught.exception))
+                chat.assert_not_called()
+
+    def test_local_answer_never_sends_a_hosted_key(self) -> None:
+        config = {**settings.DEFAULTS, "hosted_api_key": "sk-keep-local"}
+        with mock.patch("src.answer.settings.load", return_value=config), \
+             mock.patch("src.answer.document_titles", return_value={}), \
+             mock.patch("src.answer.llm.chat", return_value="x [1]") as chat:
+            ask("q", hits=HITS)
+        self.assertEqual(chat.call_args.kwargs["api_key"], "")
+        self.assertEqual(chat.call_args.kwargs["provider"], "lmstudio")
+        self.assertEqual(chat.call_args.kwargs["base_url"], config["base_url"])
 
     def test_an_empty_streamed_reply_is_an_error(self) -> None:
         with mock.patch("src.answer.llm.chat_stream", return_value=iter([])):

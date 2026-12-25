@@ -156,7 +156,7 @@ for a different reason (§2), so the weight follows the queries that the user ac
 - `src/lexical.py`: tokenizer, stemmer, `LexicalIndex.build`, `scores`, `focus`, `contains`.
 - `src/search.py`: `SearchIndex.lexical_index()` (lazy, cached on the instance),
   `page_scores`, `hybrid_pages`, and `search_pages(..., hybrid=None)`.
-- `src/settings.py`: `"hybrid": true`, env `CAPSTONE_RAG_HYBRID`.
+- `src/settings.py`: `"hybrid": true`, env `PIXELOPDF_HYBRID`.
 - `src/answer.py`, `src/chat.py`: `--no-hybrid` reproduces the old cosine ranking for an
   A/B comparison at the viva.
 - `ask()` forwards `hybrid`; the chat session stores it.

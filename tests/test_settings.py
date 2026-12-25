@@ -18,7 +18,7 @@ class SettingsTest(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.home = Path(self._tmp.name)
 
-        # clear=True also removes a real CAPSTONE_RAG_* value from the developer's
+        # clear=True also removes a real PIXELOPDF_* value from the developer's
         # shell, so a test never passes because of something outside it.
         patcher = mock.patch.dict(
             os.environ, {paths.HOME_ENV: str(self.home)}, clear=True
@@ -41,11 +41,11 @@ class SettingsTest(unittest.TestCase):
 
     def test_environment_overrides_the_file(self) -> None:
         settings.save({"top_k": 3})
-        with mock.patch.dict(os.environ, {"CAPSTONE_RAG_TOP_K": "9"}, clear=False):
+        with mock.patch.dict(os.environ, {"PIXELOPDF_TOP_K": "9"}, clear=False):
             self.assertEqual(settings.get("top_k"), 9)
 
     def test_a_typo_in_an_environment_variable_is_ignored(self) -> None:
-        with mock.patch.dict(os.environ, {"CAPSTONE_RAG_TOP_K": "many"}, clear=False):
+        with mock.patch.dict(os.environ, {"PIXELOPDF_TOP_K": "many"}, clear=False):
             self.assertEqual(settings.get("top_k"), 5)
 
     def test_corrupt_file_is_quarantined_and_defaults_used(self) -> None:

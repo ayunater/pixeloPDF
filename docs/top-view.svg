@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="pixeloPDF top view: self-contained Windows desktop RAG assistant for technical PDFs. Pipeline: PDF, chunk, text vectors, text retrieval plus ColSmol page-image retrieval, hybrid fusion, answer, cited page. 8 documents, 5,988 chunks; 50% Hit@1 with 24/24 in top 5; 23/24 visual Hit@5; 387 tests passing.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07101c"/>
+      <stop offset="0.55" stop-color="#0c1728"/>
+      <stop offset="1" stop-color="#101e31"/>
+    </linearGradient>
+    <radialGradient id="glowLime" cx="0.88" cy="0.04" r="0.62">
+      <stop offset="0" stop-color="#b6f24a" stop-opacity="0.24"/>
+      <stop offset="0.55" stop-color="#b6f24a" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#b6f24a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBlue" cx="0.06" cy="1" r="0.55">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d5fc86"/>
+      <stop offset="1" stop-color="#a6e536"/>
+    </linearGradient>
+    <pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse">
+      <path d="M34 0H0V34" fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.10"/>
+    </pattern>
+    <clipPath id="round">
+      <rect x="0" y="0" width="1280" height="360" rx="28"/>
+    </clipPath>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g clip-path="url(#round)">
+    <rect width="1280" height="360" fill="url(#bg)"/>
+    <rect width="1280" height="360" fill="url(#glowLime)"/>
+    <rect width="1280" height="360" fill="url(#glowBlue)"/>
+    <rect x="700" y="0" width="580" height="360" fill="url(#grid)"/>
+    <rect x="0" y="0" width="700" height="360" fill="url(#dots)" opacity="0.55"/>
+  </g>
+
+  <!-- subtle frame -->
+  <rect x="1" y="1" width="1278" height="358" rx="27" fill="none" stroke="#ffffff" stroke-opacity="0.09"/>
+
+  <!-- ============ LEFT: identity + flow ============ -->
+  <text x="64" y="50" font-family="'Cascadia Code', Consolas, 'JetBrains Mono', monospace" font-size="12" font-weight="600" letter-spacing="1.8" fill="#8fa3bf">MULTIMODAL RAG ASSISTANT  ·  TECHNICAL PDFs  ·  WINDOWS DESKTOP</text>
+
+  <g filter="url(#soft)">
+    <rect x="64" y="72" width="58" height="58" rx="15" fill="url(#tile)"/>
+  </g>
+  <text x="93" y="115" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="40" font-weight="800" fill="#07101c">P</text>
+  <text x="140" y="117" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="48" font-weight="800" letter-spacing="-1.4" fill="#f8fafc">pixeloPDF</text>
+
+  <text x="64" y="168" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#e2e8f0">Ask your PDFs. Grounded answers, cited pages — beside every reply.</text>
+  <text x="64" y="194" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-size="14.5" fill="#94a3b8">Text retrieval first, then ColSmol page-image search with ColPali-style MaxSim. Local by default, hosted answers optional.</text>
+
+  <!-- flow chips -->
+  <g font-family="'Cascadia Code', Consolas, 'JetBrains Mono', monospace" font-size="13" font-weight="600">
+    <rect x="64" y="226" width="64" height="42" rx="11" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.12"/>
+    <text x="96" y="252.5" text-anchor="middle" fill="#e2e8f0">PDF</text>
+
+    <text x="140" y="252" text-anchor="middle" font-size="15" fill="#5b6b82">→</text>
+
+    <rect x="152" y="226" width="78" height="42" rx="11" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.12"/>
+    <text x="191" y="252.5" text-anchor="middle" fill="#e2e8f0">Chunk</text>
+
+    <text x="242" y="252" text-anchor="middle" font-size="15" fill="#5b6b82">→</text>
+
+    <rect x="254" y="226" width="78" height="42" rx="11" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.12"/>
+    <text x="293" y="252.5" text-anchor="middle" fill="#e2e8f0">Embed</text>
+
+    <text x="344" y="252" text-anchor="middle" font-size="15" fill="#5b6b82">→</text>
+
+    <rect x="356" y="226" width="94" height="42" rx="11" fill="#b6f24a" fill-opacity="0.09" stroke="#b6f24a" stroke-opacity="0.5"/>
+    <text x="403" y="252.5" text-anchor="middle" fill="#ecfbd2">Retrieve</text>
+
+    <text x="462" y="252" text-anchor="middle" font-size="15" fill="#5b6b82">→</text>
+
+    <rect x="474" y="226" width="84" height="42" rx="11" fill="#ffffff" fill-opacity="0.055" stroke="#ffffff" stroke-opacity="0.12"/>
+    <text x="516" y="252.5" text-anchor="middle" fill="#e2e8f0">Answer</text>
+
+    <text x="570" y="252" text-anchor="middle" font-size="15" fill="#5b6b82">→</text>
+
+    <rect x="582" y="226" width="118" height="42" rx="11" fill="url(#tile)"/>
+    <text x="641" y="252.5" text-anchor="middle" fill="#07101c" font-weight="700">Cited page</text>
+  </g>
+
+  <text x="64" y="312" font-family="'Cascadia Code', Consolas, 'JetBrains Mono', monospace" font-size="11.5" letter-spacing="0.8" fill="#7c8ea8">TEXT + PAGE-IMAGE FUSION (RRF)  ·  COLSMOL MAXSIM  ·  CITED PAGE RENDERED ON DEMAND</text>
+
+  <!-- ============ RIGHT: metrics ============ -->
+  <text x="878" y="50" font-family="'Cascadia Code', Consolas, 'JetBrains Mono', monospace" font-size="12" font-weight="600" letter-spacing="1.8" fill="#8fa3bf">AT A GLANCE</text>
+
+  <!-- card 1: corpus -->
+  <rect x="860" y="72" width="170" height="94" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="878" y="94" font-family="'Cascadia Code', Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.2" fill="#8fa3bf">CORPUS</text>
+  <text x="878" y="131" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="28" font-weight="800" fill="#f8fafc">8</text>
+  <text x="900" y="131" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="13" font-weight="600" fill="#94a3b8">docs</text>
+  <text x="878" y="151" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" fill="#8fa3bf">5,988 chunks</text>
+
+  <!-- card 2: text retrieval -->
+  <rect x="1046" y="72" width="170" height="94" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="1064" y="94" font-family="'Cascadia Code', Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.2" fill="#8fa3bf">TEXT RETRIEVAL</text>
+  <text x="1064" y="131" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="28" font-weight="800" fill="#f8fafc">50%</text>
+  <text x="1136" y="131" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="13" font-weight="600" fill="#94a3b8">Hit@1</text>
+  <text x="1064" y="151" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" fill="#8fa3bf">24/24 in top 5</text>
+
+  <!-- card 3: page-image retrieval -->
+  <rect x="860" y="180" width="170" height="94" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="878" y="202" font-family="'Cascadia Code', Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.2" fill="#8fa3bf">PAGE-IMAGE</text>
+  <text x="878" y="239" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="28" font-weight="800" fill="#b6f24a">23/24</text>
+  <text x="962" y="239" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="13" font-weight="600" fill="#94a3b8">visual</text>
+  <text x="878" y="259" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" fill="#8fa3bf">Hit@5 · MRR 0.73</text>
+
+  <!-- card 4: tests -->
+  <rect x="1046" y="180" width="170" height="94" rx="16" fill="#ffffff" fill-opacity="0.05" stroke="#ffffff" stroke-opacity="0.10"/>
+  <text x="1064" y="202" font-family="'Cascadia Code', Consolas, monospace" font-size="10.5" font-weight="600" letter-spacing="1.2" fill="#8fa3bf">TEST SUITE</text>
+  <text x="1064" y="239" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="28" font-weight="800" fill="#f8fafc">387</text>
+  <text x="1116" y="239" font-family="'Segoe UI', 'Inter', Arial, sans-serif" font-size="13" font-weight="600" fill="#94a3b8">tests</text>
+  <text x="1064" y="259" font-family="'Cascadia Code', Consolas, monospace" font-size="11.5" fill="#8fa3bf">all passing</text>
+
+  <text x="878" y="312" font-family="'Cascadia Code', Consolas, 'JetBrains Mono', monospace" font-size="11" letter-spacing="0.8" fill="#7c8ea8">PYTHON 3.14  ·  REACT 19  ·  PYTORCH OPTIONAL</text>
+</svg>
