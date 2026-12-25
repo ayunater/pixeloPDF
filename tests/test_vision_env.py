@@ -309,6 +309,157 @@ class VisionCacheTest(unittest.TestCase):
         (snapshot / "model.safetensors").write_bytes(payload)
         return folder
 
+    BASE = "vidore/ColSmolVLM-Instruct-500M-base"
+
+    def make_adapter(
+        self, hub: Path, model: str = MODEL, base: str = BASE
+    ) -> Path:
+        folder = hub / ("models--" + model.replace("/", "--"))
+        snapshot = folder / "snapshots" / "rev1"
+        snapshot.mkdir(parents=True)
+        (snapshot / "adapter_config.json").write_text(
+            json.dumps({"peft_type": "LORA", "base_model_name_or_path": base}),
+            encoding="utf-8",
+        )
+        (snapshot / "adapter_model.safetensors").write_bytes(b"adapter")
+        return folder
+
+    def test_adapter_migration_copies_the_base_model_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            donor = Path(tmp) / "donor"
+            self.make_adapter(donor / "hub")
+            self.make_repo(donor / "hub", self.BASE, payload=b"base weights")
+            with mock.patch.dict(
+                os.environ, {paths.HOME_ENV: str(home)}, clear=False
+            ), mock.patch.object(
+                vision_env, "_default_cache_homes",
+                return_value=[(donor, donor / "hub")],
+            ):
+                info = vision_env.resolve_vision_cache(self.MODEL)
+            self.assertTrue(info["model_present"])
+            self.assertTrue(info["offline"])
+            self.assertFalse(info["error"])
+            app_hub = home / "cache" / "huggingface" / "hub"
+            self.assertTrue(
+                (
+                    app_hub
+                    / "models--vidore--colSmol-500M"
+                    / "snapshots"
+                    / "rev1"
+                    / "adapter_model.safetensors"
+                ).is_file()
+            )
+            self.assertTrue(
+                (
+                    app_hub
+                    / "models--vidore--ColSmolVLM-Instruct-500M-base"
+                    / "snapshots"
+                    / "rev1"
+                    / "model.safetensors"
+                ).is_file()
+            )
+            self.assertGreaterEqual(info["bytes"], len(b"adapter") + len(b"base weights"))
+
+    def test_incomplete_donor_is_not_copied_or_marked_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            donor = Path(tmp) / "donor"
+            self.make_adapter(donor / "hub")  # adapter only: base missing
+            with mock.patch.dict(
+                os.environ, {paths.HOME_ENV: str(home)}, clear=False
+            ), mock.patch.object(
+                vision_env, "_default_cache_homes",
+                return_value=[(donor, donor / "hub")],
+            ):
+                info = vision_env.resolve_vision_cache(self.MODEL)
+            self.assertFalse(info["model_present"])
+            self.assertFalse(info["offline"])
+            self.assertIn("not downloaded yet", info["detail"])
+            self.assertFalse((home / "cache" / "huggingface" / "hub").exists() and any(
+                (home / "cache" / "huggingface" / "hub").iterdir()
+            ))
+
+    def test_partial_v1_migration_is_repaired_from_a_complete_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            donor = Path(tmp) / "donor"
+            app_hub = home / "cache" / "huggingface" / "hub"
+            self.make_adapter(app_hub)  # what v1.0 copied...
+            (home / "cache" / "huggingface" / vision_env._CACHE_MARKER).write_text(
+                "managed", encoding="utf-8"
+            )
+            self.make_adapter(donor / "hub")
+            self.make_repo(donor / "hub", self.BASE, payload=b"base weights")
+            with mock.patch.dict(
+                os.environ, {paths.HOME_ENV: str(home)}, clear=False
+            ), mock.patch.object(
+                vision_env, "_default_cache_homes",
+                return_value=[(donor, donor / "hub")],
+            ):
+                info = vision_env.resolve_vision_cache(self.MODEL)
+            self.assertTrue(info["model_present"])
+            self.assertTrue(info["offline"])
+            self.assertTrue(
+                (
+                    app_hub
+                    / "models--vidore--ColSmolVLM-Instruct-500M-base"
+                    / "snapshots"
+                    / "rev1"
+                    / "model.safetensors"
+                ).is_file()
+            )
+
+    def test_adapter_without_base_is_never_reported_offline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            app_hub = home / "cache" / "huggingface" / "hub"
+            self.make_adapter(app_hub)
+            with mock.patch.dict(
+                os.environ, {paths.HOME_ENV: str(home)}, clear=False
+            ), mock.patch.object(vision_env, "_default_cache_homes", return_value=[]):
+                info = vision_env.resolve_vision_cache(self.MODEL)
+            self.assertFalse(info["model_present"])
+            self.assertFalse(info["offline"])
+            self.assertIn(self.BASE, info["detail"])
+            self.assertIn("base model", info["detail"])
+
+    def test_configured_cache_needs_the_base_model_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            selected = Path(tmp) / "weights"
+            self.make_adapter(selected / "hub")
+            with mock.patch.dict(
+                os.environ, {paths.HOME_ENV: str(home)}, clear=False
+            ):
+                partial = vision_env.resolve_vision_cache(
+                    self.MODEL, configured=str(selected)
+                )
+                self.assertFalse(partial["offline"])
+                self.assertFalse(partial["model_present"])
+                self.assertIn(self.BASE, partial["detail"])
+                self.make_repo(selected / "hub", self.BASE)
+                complete = vision_env.resolve_vision_cache(
+                    self.MODEL, configured=str(selected)
+                )
+            self.assertTrue(complete["model_present"])
+            self.assertTrue(complete["offline"])
+
+    def test_a_local_base_folder_is_not_treated_as_a_hub_repo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            donor = Path(tmp) / "donor"
+            self.make_adapter(donor / "hub", base="./local-base")
+            with mock.patch.dict(
+                os.environ, {paths.HOME_ENV: str(home)}, clear=False
+            ), mock.patch.object(
+                vision_env, "_default_cache_homes",
+                return_value=[(donor, donor / "hub")],
+            ):
+                info = vision_env.resolve_vision_cache(self.MODEL)
+            self.assertTrue(info["model_present"])
+            self.assertTrue(info["offline"])
+
     def test_default_cache_is_app_owned_and_migrates_existing_weights(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"

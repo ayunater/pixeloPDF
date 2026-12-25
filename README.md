@@ -10,14 +10,14 @@
 ![Python 3.14](https://img.shields.io/badge/Python-3.14-3776AB?style=for-the-badge&logo=python&logoColor=white&labelColor=0b1220)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=0b1220&labelColor=0b1220)
 ![Platform: Windows desktop](https://img.shields.io/badge/Platform-Windows_desktop-0078D4?style=for-the-badge&logo=windows&logoColor=white&labelColor=0b1220)
-![Tests: 390 passing](https://img.shields.io/badge/Tests-390_passing-b6f24a?style=for-the-badge&labelColor=0b1220)
+![Tests: 396 passing](https://img.shields.io/badge/Tests-396_passing-b6f24a?style=for-the-badge&labelColor=0b1220)
 ![Vision: user-managed](https://img.shields.io/badge/Vision-user--managed-b6f24a?style=for-the-badge&labelColor=0b1220)
 
 </div>
 
 **pixeloPDF** is a self-contained Windows desktop assistant for technical PDFs: ask a question or follow-up, get an answer grounded in your own documents with clickable citations, and see the cited page rendered beside it. Text retrieval comes first; a user-managed ColSmol page-image retriever finds figure pages, and Reciprocal Rank Fusion combines both. Runs on local models by default (LM Studio); only the answer call can optionally send the question and retrieved pages to a hosted API — retrieval, embeddings and indexes always stay on your machine.
 
-> **Status (25 Dec 2026):** project complete — every planned feature built · **390 tests passing** · base-only installer rebuilt, installed and smoke-tested on this machine · CI running on GitHub Actions · three external checks pending below. Earlier dates and states in the full record are kept as written.
+> **Status (25 Dec 2026):** project complete — every planned feature built · **396 tests passing** · installer rebuilt (v1.0.1: image-model cache copies the adapter's base model too, rebuild progress shows the current stage/document/page) and smoke-tested on this machine · CI running on GitHub Actions · three external checks pending below. Earlier dates and states in the full record are kept as written.
 
 ## How it works
 
@@ -66,7 +66,7 @@ flowchart LR
 | 🖼️ | **Page-image retrieval** (ColSmol-500M, full 1,712 pages) | Hit@1 13/24 (54%) · Hit@5 23/24 (96%) · MRR 0.73 · all 3 figure questions in top 5 |
 | ⚡ | **Fused text + image** (RRF) | Hit@1 14/24 · Hit@5 24/24 · MRR 0.750 |
 | 🧠 | **Hand-scored answers** (24 answerable questions, `qwen3.5-4b`, author-scored) | 20 correct · 4 partly · 0 wrong · all 24 cited an expected page · mean 22.9 s |
-| 🧪 | **Checks** | 390 unittest checks · packaging check · real-Edge UI scripts for settings, upload/cancel, pane, history and stop |
+| 🧪 | **Checks** | 396 unittest checks · packaging check · real-Edge UI scripts for settings, upload/cancel, pane, history and stop |
 
 ## Quick start
 

@@ -93,7 +93,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(
             json.loads(data),
-            {"ok": True, "app": "pixelopdf", "version": "1.0"},
+            {"ok": True, "app": "pixelopdf", "version": "1.0.1"},
         )
         # The packaged window is same-origin; a wildcard would let any page
         # in the user's browser call this API.
@@ -714,7 +714,7 @@ class ServerTest(unittest.TestCase):
         )
         self.assertEqual(
             api.health(),
-            {"ok": True, "app": "pixelopdf", "version": "1.0"},
+            {"ok": True, "app": "pixelopdf", "version": "1.0.1"},
         )
         api._overview.assert_not_called()
         api._load.assert_not_called()

@@ -101,6 +101,72 @@ def has_model(hub: Path, model: str) -> bool:
         return False
 
 
+def _snapshot_dirs(repo: Path) -> list[Path]:
+    snapshots = repo / "snapshots"
+    try:
+        if snapshots.is_dir():
+            return sorted(folder for folder in snapshots.iterdir() if folder.is_dir())
+        if repo.is_dir():
+            return [repo]
+    except OSError:
+        pass
+    return []
+
+
+def _looks_like_local_path(value: str) -> bool:
+    return (
+        value.startswith((".", "/", "\\", "~"))
+        or (len(value) > 1 and value[1] == ":")
+        or "\\" in value
+    )
+
+
+def _base_models(repo: Path) -> list[str]:
+    """Hub repos a PEFT adapter in ``repo`` needs besides its own weights.
+
+    ``vidore/colSmol-500M`` is only a LoRA adapter (~71 MB); its
+    ``adapter_config.json`` names ``vidore/ColSmolVLM-Instruct-500M-base``
+    (~880 MB) as the model it patches. Both repos must be cached for the
+    adapter to load offline.
+    """
+    names: list[str] = []
+    for snapshot in _snapshot_dirs(repo):
+        try:
+            payload = json.loads(
+                (snapshot / "adapter_config.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError, AttributeError):
+            continue
+        base = str(payload.get("base_model_name_or_path") or "").strip()
+        if not base or base in names or _looks_like_local_path(base):
+            continue
+        names.append(base)
+    return names
+
+
+def missing_model_parts(hub: Path, model: str) -> list[str]:
+    """Repos in ``hub`` still missing before ``model`` can load offline.
+
+    Empty when the model and every base model its adapter config names are
+    present. Anything else means the cache is incomplete and must not be
+    reported offline.
+    """
+    if not model:
+        return []
+    if not has_model(hub, model):
+        return [model]
+    return [
+        name
+        for name in _base_models(_repo_dir(hub, model))
+        if not has_model(hub, name)
+    ]
+
+
+def model_ready(hub: Path, model: str) -> bool:
+    """True when ``model`` and its base model (if any) are both cached."""
+    return bool(model) and not missing_model_parts(hub, model)
+
+
 def _default_cache_homes() -> list[tuple[Path, Path]]:
     """Existing Hugging Face caches outside the app, best first."""
     found: list[tuple[Path, Path]] = []
@@ -184,24 +250,40 @@ def _describe_cache(
                     models.append(folder.name[len("models--") :].replace("--", "/"))
         except OSError:
             pass
-    present = has_model(hub, model) if model else False
-    size = _dir_bytes(_repo_dir(hub, model)) if present else 0
+    missing = missing_model_parts(hub, model) if model else []
+    present = bool(model) and not missing
+    required = [model] + _base_models(_repo_dir(hub, model)) if model else []
+    size = sum(_dir_bytes(_repo_dir(hub, name)) for name in required) if present else 0
     label = configured or str(home)
+    incomplete = bool(model) and bool(missing) and missing != [model]
     if error:
         detail = error
+    elif configured and present:
+        detail = (
+            f"Using the image-model cache at {home}. "
+            f" {model} is present ({size / (1024 * 1024):.1f} MB); it loads offline."
+        )
+    elif configured and incomplete:
+        detail = (
+            f"Using the image-model cache at {home}. {model} is present but its base "
+            f"model {', '.join(missing)} is missing; it cannot load offline and the "
+            "worker may download it there."
+        )
     elif configured:
         detail = (
             f"Using the image-model cache at {home}."
-            + (
-                f" {model} is present ({size / (1024 * 1024):.1f} MB); it loads offline."
-                if present
-                else f" {model} is not in this cache yet; the worker may download it there."
-            )
+            f" {model} is not in this cache yet; the worker may download it there."
         )
     elif present:
         detail = (
             f"Using the app-owned image-model cache at {home} "
             f"({size / (1024 * 1024):.1f} MB for {model}); it loads offline."
+        )
+    elif incomplete:
+        detail = (
+            f"The app-owned image-model cache is {home}. {model} is present but its base "
+            f"model {', '.join(missing)} is missing; the worker will fetch it there on "
+            "first use."
         )
     else:
         detail = (
@@ -262,7 +344,7 @@ def resolve_vision_cache(
                     "the field to use the app-owned cache."
                 ),
             )
-        present = has_model(hub, model)
+        present = model_ready(hub, model)
         return _describe_cache(
             home,
             hub,
@@ -290,34 +372,44 @@ def resolve_vision_cache(
 
     error = ""
     explicit_delete = (app_home / _CACHE_MARKER).exists()
-    if model and not has_model(app_hub, model) and migrate and not explicit_delete:
+    # A marker from an explicit delete stops re-copying a model that was
+    # removed, but a model already present with its base missing (v1.0 copied
+    # only the adapter) is still repaired from a complete donor cache.
+    skipped = explicit_delete and not has_model(app_hub, model)
+    if model and migrate and not skipped and not model_ready(app_hub, model):
         donor = next(
             (
                 (home, hub)
                 for home, hub in _default_cache_homes()
-                if has_model(hub, model)
+                if model_ready(hub, model)
             ),
             None,
         )
         if donor is not None:
             with _CACHE_LOCK:
-                if not has_model(app_hub, model):
-                    source = _repo_dir(donor[1], model)
-                    target = _repo_dir(app_hub, model)
+                # Copy the adapter and every base repo its config names: a
+                # LoRA adapter alone cannot load offline.
+                required = [model] + _base_models(_repo_dir(donor[1], model))
+                for name in required:
+                    if has_model(app_hub, name):
+                        continue
+                    source = _repo_dir(donor[1], name)
+                    target = _repo_dir(app_hub, name)
                     try:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copytree(source, target, dirs_exist_ok=True)
                     except OSError as exc:
-                        # A copy failure is not fatal: the donor cache still
-                        # works offline through the resolved path below if it
-                        # is usable, otherwise report the copy problem.
+                        # A copy failure is not fatal: reporting the cache as
+                        # incomplete lets the worker download the missing part
+                        # instead of being forced offline with half a model.
                         error = (
-                            f"could not copy {model} from {donor[0]} into the app cache "
+                            f"could not copy {name} from {donor[0]} into the app cache "
                             f"at {app_home}: {exc}"
                         )
-                if not error and has_model(app_hub, model):
+                        break
+                if not error and model_ready(app_hub, model):
                     _mark_app_cache(app_home)
-    present = has_model(app_hub, model)
+    present = model_ready(app_hub, model)
     return _describe_cache(
         app_home,
         app_hub,

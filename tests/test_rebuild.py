@@ -391,7 +391,15 @@ class RebuildApiTest(unittest.TestCase):
 
         def fake_rebuild(*, progress=None, cancel=None, **kwargs):
             seen["cancel"] = cancel
-            progress({"stage": "embedding", "done": 1, "total": 2, "percent": 50})
+            progress(
+                {
+                    "stage": "embedding",
+                    "done": 1,
+                    "total": 2,
+                    "percent": 50,
+                    "message": "paper",
+                }
+            )
             started.set()
             release.wait(5)
             progress({"stage": "embedding", "done": 2, "total": 2, "percent": 100})
@@ -400,13 +408,19 @@ class RebuildApiTest(unittest.TestCase):
         with mock.patch.object(rebuild, "rebuild_text", side_effect=fake_rebuild):
             job = self.api.start_rebuild("text")
             self.assertEqual(job["name"], "rebuild text index")
+            self.assertEqual(job["message"], "")
             self.assertTrue(started.wait(5))
             running = self.api.upload_status(job["job"])
             self.assertEqual(running["state"], "running")
             self.assertEqual(running["stage"], "embedding")
+            self.assertEqual(running["message"], "paper")
             self.assertEqual(running["done"], 1)
             self.assertEqual(running["percent"], 50)
             self.assertEqual(running["phases"]["image"]["state"], "skipped")
+            # Settings asks for the active rebuild when it opens again.
+            active = self.api.current_rebuild()
+            self.assertEqual(active["job"], job["job"])
+            self.assertEqual(active["message"], "paper")
             with self.assertRaises(ApiError) as busy:
                 self.api.start_rebuild("visual")
             self.assertEqual(busy.exception.status, 409)
@@ -416,6 +430,7 @@ class RebuildApiTest(unittest.TestCase):
         self.assertEqual(final["state"], "done")
         self.assertEqual(final["result"]["summary"], {"files": 1})
         self.assertEqual(final["phases"]["text"]["state"], "done")
+        self.assertEqual(self.api.current_rebuild(), {})
         self.assertTrue(seen["cancel"] is not None)
 
     def test_a_running_rebuild_can_be_cancelled_and_frees_the_gate(self) -> None:

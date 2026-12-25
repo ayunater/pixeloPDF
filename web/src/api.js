@@ -74,6 +74,15 @@ export function startRebuild(kind) {
   return postJson('/api/index/rebuild', { kind })
 }
 
+// The rebuild that is still running on the server, if any. Lets Settings pick
+// the progress display back up after switching tabs or reloading the window.
+export async function fetchActiveRebuild() {
+  const response = await fetch('/api/index/status')
+  if (!response.ok) return null
+  const payload = await response.json().catch(() => ({}))
+  return payload?.job ? payload : null
+}
+
 export function deleteIndex(kind) {
   return postJson('/api/index/delete', { kind })
 }

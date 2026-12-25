@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   cancelUpload,
   deleteIndex,
+  fetchActiveRebuild,
   fetchSettings,
   fetchVision,
   openLogs,
@@ -84,6 +85,102 @@ function hostedProviderInfo(data, id) {
   return list.find((item) => item.id === id) || list[0] || FALLBACK_HOSTED
 }
 
+const REBUILD_STAGE_LABELS = {
+  starting: 'Starting the rebuild',
+  chunks: 'Reading PDFs and splitting text',
+  embedding: 'Embedding text chunks',
+  visual: 'Encoding page images',
+}
+
+// Turn the server's raw rebuild snapshot (stage name, progress counts and the
+// current document/page message) into something readable while it runs.
+function rebuildProgressInfo(job) {
+  const stage = String(job?.stage || '')
+  const message = String(job?.message || '').trim()
+  const done = Number(job?.done || 0)
+  const total = Number(job?.total || 0)
+  const percent = Math.max(0, Math.min(100, Number(job?.percent || 0)))
+  const loadingModel =
+    stage === 'visual' && total > 0 && done === 0 && /^loading\b/i.test(message)
+  let label = REBUILD_STAGE_LABELS[stage] || 'Rebuilding the index'
+  let detail = message
+  if (stage === 'starting') {
+    detail = 'Preparing the index and checking which PDFs are available.'
+  } else if (stage === 'chunks') {
+    detail = message ? `Current PDF: ${message}` : 'Reading the PDFs.'
+  } else if (stage === 'embedding') {
+    detail = message || 'Encoding text chunks on this machine.'
+  } else if (loadingModel) {
+    label = 'Loading the image model'
+    detail = `Loading ${message.replace(/^loading\s+/i, '')}. The first run can download the model (a few minutes); later runs load it from the local cache.`
+  } else if (stage === 'visual') {
+    detail = message ? `Current page: ${message}` : 'Rendering and encoding pages on this machine.'
+  } else if (!detail) {
+    detail = 'Working.'
+  }
+  let count = ''
+  if (loadingModel) {
+    count = `${total.toLocaleString()} page(s) queued`
+  } else if (total > 0) {
+    if (stage === 'chunks') {
+      count = `${Math.min(done + 1, total).toLocaleString()} of ${total.toLocaleString()} PDFs`
+    } else if (stage === 'visual') {
+      count = `${done.toLocaleString()} of ${total.toLocaleString()} pages`
+    } else {
+      count = `${done.toLocaleString()} of ${total.toLocaleString()} chunks`
+    }
+  }
+  const cancelling = Boolean(job?.cancelling)
+  if (cancelling) {
+    label = 'Stopping the rebuild'
+    detail = 'Stopping after the current batch; the previous index stays in place.'
+  }
+  return {
+    label,
+    detail,
+    count,
+    percent,
+    indeterminate: !cancelling && (stage === 'starting' || loadingModel || total <= 0),
+  }
+}
+
+function RebuildProgress({ job, onCancel }) {
+  const info = rebuildProgressInfo(job)
+  return (
+    <div className="uploadprogress rebuildprogress" role="status" aria-live="polite">
+      <div className="uploadprogresshead">
+        <strong>{job.name}</strong>
+        <span>{info.indeterminate ? 'Working…' : `${info.percent}%`}</span>
+      </div>
+      <div
+        className={`progressbar${info.indeterminate ? ' indeterminate' : ''}`}
+        role="progressbar"
+        aria-label={`${job.name} progress`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={info.indeterminate ? undefined : info.percent}
+      >
+        <span style={{ width: `${info.indeterminate ? 35 : info.percent}%` }} />
+      </div>
+      <div className="rebuildstage">
+        <strong>{info.label}</strong>
+        <span>{info.detail}</span>
+      </div>
+      <div className="uploadprogressfoot">
+        <span>{info.count || (info.indeterminate ? 'This can take a few minutes.' : ' ')}</span>
+        <button
+          type="button"
+          className="cancelupload"
+          onClick={onCancel}
+          disabled={job.cancelling || job.state !== 'running'}
+        >
+          {job.cancelling ? 'Cancelling…' : 'Cancel'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function gpuNames(hardware) {
   return (hardware?.gpus || [])
     .map((gpu) => gpu?.name)
@@ -109,6 +206,7 @@ export default function Settings() {
   const [test, setTest] = useState(null)
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
+  const resumedJob = useRef(false)
 
   useEffect(() => {
     let live = true
@@ -128,6 +226,24 @@ export default function Settings() {
       .catch((failure) => {
         if (live) setVisionError(String(failure.message || failure))
       })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  // A rebuild keeps running on the server while the user visits another page.
+  // When Settings opens again, pick its live progress back up.
+  useEffect(() => {
+    if (resumedJob.current) return
+    resumedJob.current = true
+    let live = true
+    fetchActiveRebuild()
+      .then((active) => {
+        if (!live || !active) return
+        const kind = String(active.name || '').includes('text') ? 'text' : 'visual'
+        watchRebuild(active, kind)
+      })
+      .catch(() => {})
     return () => {
       live = false
     }
@@ -321,17 +437,11 @@ export default function Settings() {
     setForm(pick(next.values))
   }
 
-  const runRebuild = async (kind) => {
-    if (jobBusy) return
+  async function watchRebuild(started, kind) {
     setJobBusy(true)
-    setJobNote('')
-    setError('')
-    setConfirmDelete('')
+    setJob(started)
     try {
-      const started = await startRebuild(kind)
-      setJob(started)
       const result = await waitForJob(started, (snapshot) => setJob(snapshot))
-      setJob(null)
       const skipped = [...(result.skipped || []), ...(result.failed || [])]
       const summary =
         kind === 'text'
@@ -353,6 +463,21 @@ export default function Settings() {
     } finally {
       setJobBusy(false)
       setJob(null)
+    }
+  }
+
+  const runRebuild = async (kind) => {
+    if (jobBusy) return
+    setJobBusy(true)
+    setJobNote('')
+    setError('')
+    setConfirmDelete('')
+    try {
+      const started = await startRebuild(kind)
+      await watchRebuild(started, kind)
+    } catch (failure) {
+      setJobBusy(false)
+      setError(String(failure.message || failure))
     }
   }
 
@@ -738,26 +863,7 @@ export default function Settings() {
           <Command text={commands.text} />
           <Command text={commands.visual} />
           {job && (
-            <div className="uploadprogress" role="status" aria-live="polite">
-              <div className="uploadprogresshead">
-                <strong>{job.name}</strong>
-                <span>
-                  {job.stage}
-                  {job.total > 0 ? ` - ${job.done}/${job.total}` : ''}
-                </span>
-              </div>
-              <div className="uploadprogressfoot">
-                <span>{job.percent}%</span>
-                <button
-                  type="button"
-                  className="cancelupload"
-                  onClick={stopRebuild}
-                  disabled={job.cancelling || job.state !== 'running'}
-                >
-                  {job.cancelling ? 'Cancelling…' : 'Cancel'}
-                </button>
-              </div>
-            </div>
+            <RebuildProgress job={job} onCancel={stopRebuild} />
           )}
           {confirmDelete ? (
             <div className="visionactions">

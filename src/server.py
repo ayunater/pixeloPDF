@@ -882,6 +882,7 @@ class Api:
             "name": job["name"],
             "state": job["state"],
             "stage": job["stage"],
+            "message": str(job.get("message") or ""),
             "done": job["done"],
             "total": job["total"],
             "percent": job["percent"],
@@ -960,6 +961,19 @@ class Api:
                     self._job_cancels.pop(job_id, None)
             self._upload_gate.release()
             raise
+
+    def current_rebuild(self) -> dict:
+        """Snapshot of the running index rebuild, or ``{}`` when none runs.
+
+        The Settings page asks for this when it opens again, so a rebuild that
+        was started before navigating away (or before a reload) still shows
+        its live progress and Cancel button.
+        """
+        with self._job_lock:
+            for job in reversed(list(self._jobs.values())):
+                if job.get("kind") in {"text", "visual"} and job["state"] == "running":
+                    return self._job_snapshot(job)
+        return {}
 
     def upload_status(self, job_id: str) -> dict:
         if not job_id:
@@ -1152,9 +1166,11 @@ class Api:
                 text_state = "skipped" if kind == "visual" else "pending"
                 job = {
                     "id": job_id,
+                    "kind": kind,
                     "name": "rebuild text index" if kind == "text" else "rebuild page-image index",
                     "state": "running",
                     "stage": "starting",
+                    "message": "",
                     "done": 0,
                     "total": 0,
                     "percent": 0,
@@ -1215,6 +1231,7 @@ class Api:
             if cancel.is_set():
                 raise rebuild.RebuildCancelled("rebuild cancelled")
             stage = str(event.get("stage") or kind)
+            message = str(event.get("message") or "")
             done = int(event.get("done") or 0)
             total = int(event.get("total") or 0)
             percent = int(event.get("percent") or 0)
@@ -1222,6 +1239,7 @@ class Api:
                 job = self._jobs.get(job_id)
                 if job is not None:
                     job["stage"] = stage
+                    job["message"] = message
                     job["done"] = done
                     job["total"] = total
                     job["percent"] = percent
@@ -1554,6 +1572,9 @@ def make_handler(
                 if path == "/api/upload/status":
                     job_id = (parse_qs(parsed.query).get("job") or [""])[0]
                     self._json(api.upload_status(job_id))
+                    return
+                if path == "/api/index/status":
+                    self._json(api.current_rebuild())
                     return
                 if path == "/api/page":
                     query = parse_qs(parsed.query)
