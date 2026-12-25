@@ -1,8 +1,9 @@
 # Hybrid ranking: cosine + BM25, with a repeated-term gate
 
-Status: implemented 9 Dec (`src/lexical.py`, `src/search.py`). Numbers below are from
-`search_pages(..., hybrid=True)` on the live index (5,988 pages, 8 documents) and from the
-test suite, not from a prototype.
+Status: implemented 9 Dec (`src/lexical.py`, `src/search.py`). Numbers below were recorded on
+the earlier eight-document corpus (5,988 pages, including the four OSTEP chapters removed in
+v1.0.2) and from the test suite, not from a prototype. The ranking code is unchanged; the
+current corpus has four documents and 5,789 chunks, and these measurements were not re-run.
 
 ## 1. The failure that started this
 

@@ -1,5 +1,11 @@
 # Phase 1 scores: text pipeline
 
+> **Historical record:** this run used the earlier 29-question sheet on the eight-document
+> corpus, which included the four OSTEP chapters removed in v1.0.2 along with their 11 questions
+> and derived index files. The current corpus has four documents and `data/questions.jsonl` has
+> 18 questions (13 answerable, 5 refusal). The scores below are kept as originally recorded and
+> were not re-run.
+
 Retrieval: top 5 pages, hybrid (BM25 + cosine). 29 questions: 24 answerable, 5 refusal.
 
 | Tag | Answerable | Hit@1 | Hit@5 | MRR | Cited page | Refused | Mean ms |

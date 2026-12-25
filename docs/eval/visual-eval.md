@@ -1,5 +1,11 @@
 # Phase 2 scores: page-image retrieval (ColSmol-500M), full corpus
 
+> **Historical record:** this run used the earlier eight-document corpus and 24-question
+> answerable set, which included the four OSTEP chapters removed in v1.0.2 along with their 11
+> questions and derived index files. The current corpus has four documents and
+> `data/questions.jsonl` has 18 questions (13 answerable, 5 refusal). The scores below are kept
+> as originally recorded and were not re-run on the reduced corpus.
+
 Retriever for this recorded run: ColSmol-500M (`vidore/colSmol-500M`) on the Intel Arc 140V XPU
 (`torch 2.16.0+xpu`, bfloat16, batch 2), with each rendered page at 120 DPI encoded to ~871 patch
 vectors of 128 dims and ranked by MaxSim. Scoring is retrieval only, with the same expected-page

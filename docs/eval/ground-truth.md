@@ -1,5 +1,10 @@
 # Ground truth check
 
+> **Historical record:** this check was made on the earlier eight-document corpus, which included
+> the four OSTEP chapters removed in v1.0.2 along with their 11 questions and derived index
+> files. The current corpus has four documents and `data/questions.jsonl` has 18 questions
+> (13 answerable, 5 refusal). The pages and notes below are kept as originally recorded.
+
 Every expected page below was opened in the PDF on 17 Dec 2026, before the question was
 scored. The images column says whether the page carries a figure, which is what makes a
 figure question scorable at all; the chars column is the extracted text the text stage

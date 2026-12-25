@@ -1,5 +1,9 @@
 # qwen3.5-9b short performance check (3 questions)
 
+> **Historical record:** this check used questions from the earlier eight-document corpus,
+> which included the OSTEP chapters removed in v1.0.2; q01 and q09 are no longer in
+> `data/questions.jsonl` (current sheet: 18 questions, 13 answerable).
+
 This is a short latency check of the larger local model, not a benchmark and not a hand-scored
 answer-quality baseline. The 4B model remains the measured baseline (`docs/eval/hand-score-31-dec.md`).
 

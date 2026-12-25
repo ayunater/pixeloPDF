@@ -22,6 +22,9 @@ leaves out any entry marked `"bundle": false` together with its PDF, chunks and 
 
 Total: 2,177 pages on disk, 1,653 selected, 1,652 with text, 5,789 chunks.
 
+The four OSTEP chapters used during development are not part of the current corpus: they were
+removed in v1.0.2 together with their 11 questions and all OSTEP-derived index files.
+
 ## Sources and attribution
 
 Paste these into the report's references.

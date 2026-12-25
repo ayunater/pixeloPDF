@@ -1,5 +1,12 @@
 # Hand-scored answer quality (31 Dec 2026)
 
+> **Historical record:** this run used the earlier 24-answer set on the eight-document corpus,
+> which included the four OSTEP chapters removed in v1.0.2 along with their 11 questions and
+> derived index files. The current corpus has four documents and `data/questions.jsonl` has 18
+> questions: 13 answerable (q03, q07, q08, q11, q12, q19-q26) and 5 refusal (q14, q15, q27-q29).
+> Three of the four partly answers (q05, q09, q16) belonged to OSTEP and are no longer in the
+> sheet. The scores and answers below are kept as originally recorded and were not re-run.
+
 The Phase 1 table checks whether the right page was cited; it does not say whether the prose was
 right. This page scores the prose of a fixed 24-answer set: every answerable question in
 `data/questions.jsonl` (q01-q13 and q16-q26). The five refusal questions are excluded because

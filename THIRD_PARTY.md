@@ -9,6 +9,9 @@ in the demo corpus keep their own terms; the project licence does not override t
 | Computer Networks: A Systems Approach, v6.1 — Peterson & Davie | `cn-systems-approach.pdf` | CC BY 4.0 | <https://github.com/SystemsApproach/book/releases> (the `book.pdf` asset of release v6.1) | Yes, unmodified |
 | RP2040 Datasheet — Raspberry Pi Ltd | `rp2040-datasheet.pdf` | CC BY-ND 4.0; shipped unmodified, so pages are selected for indexing in `data/sources.json` rather than trimmed from the file | <https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf> | Yes, unmodified |
 
+The four OSTEP chapters used during development were removed from the corpus in v1.0.2 and are
+not part of the current corpus, docs or installer.
+
 ## Derived index files
 
 Chunk files (`index/chunks/*.jsonl`), text vectors (`index/vectors/*.npz`) and page-image

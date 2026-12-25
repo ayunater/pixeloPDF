@@ -131,3 +131,9 @@ packages; a clean-VM check is open). The ColSmol page-image retriever is the fin
 (`src/visual.py`; a 256M run indexed four OSTEP chapters, 59 pages, with a partial 11-question
 score in `docs/eval/visual-eval.md`; default switched to 500M and full build running), so the
 rendered pane and the image ranker are both part of the page-image stage.
+
+> **Later status:** the installer was rebuilt after the pixeloPDF rename, including v1.0.2,
+> which removed the four OSTEP chapters, their 11 questions and all OSTEP-derived index files
+> from the corpus. The 256M OSTEP-subset run mentioned above is kept as history in
+> `docs/eval/visual-eval.md`; the current repo visual index covers the four remaining documents
+> (1,653 pages). A clean-VM installer check is still open.

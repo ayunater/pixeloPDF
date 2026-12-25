@@ -45,10 +45,11 @@ embedding model is refused at query time until the text vectors are rebuilt. Pag
 is the final feature, built in `src/visual.py` with its own offline index. `ColSmolEmbedder` auto-selects
 Intel XPU (bf16), then NVIDIA CUDA (implemented, not measured on NVIDIA hardware here), then CPU (fp32);
 on the development laptop's Intel Arc 140V the XPU path measured ~0.85–0.90 s per 120-DPI page in the
-full build (batch 2), vs 15.9–17.4 s/page CPU on OSTEP and ~19.7 s/page on liec. The full 500M index
-built all 1,712 pages in 26.0 min on XPU, and the 24-question Phase 2 score is Hit@1 13/24 (54%),
-Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in the top 5 (`docs/eval/visual-eval.md`);
-the earlier 256M OSTEP-subset partial run scored 11 questions (13 skipped). The earlier
+full build (batch 2), vs 15.9–17.4 s/page CPU on OSTEP (removed in v1.0.2) and ~19.7 s/page on liec.
+On the earlier 8-document corpus the full 500M index built all 1,712 pages in 26.0 min on XPU, and
+the 24-question Phase 2 score was Hit@1 13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3 figure
+questions in the top 5 (`docs/eval/visual-eval.md`); the earlier 256M OSTEP-subset partial run
+scored 11 questions (13 skipped). The index has not been re-scored on the current 4-document corpus. The earlier
 "cut" notes were corrected on 16 Dec. The author's 16 Dec estimate is 70–80% complete, with a self-set planned
 final date of 31 Dec (not a mentor-imposed deadline; 15 Jan is the hard submission limit);
 January is report and submission only.
@@ -59,9 +60,9 @@ January is report and submission only.
 | --- | --- | --- |
 | `src/loader.py` | 217 | PDF → `Document` with `Page` objects, each carrying its 1-based page number; folds ligatures and rejoins hyphenated line breaks |
 | `src/chunker.py` | 294 | `Page` text → `Chunk` records, page number preserved |
-| `src/corpus.py` | 127 | reads the corpus manifest, warns on pages with no text, builds all chunk files; maps document ids to manifest titles for the prompt (id as fallback); `bundle` flag defaults to true (OSTEP chapters mark it false) |
+| `src/corpus.py` | 127 | reads the corpus manifest, warns on pages with no text, builds all chunk files; maps document ids to manifest titles for the prompt (id as fallback); `bundle` flag defaults to true (no current corpus entry sets it false; retained for non-redistributable documents) |
 | `src/version.py` | 26 | reads the root `VERSION` file once; `src/server.py` and `installer.iss` both use that string |
-| `src/packaging.py` | 167 | builds the base PyInstaller payload: `bundle`-true manifest PDFs, their chunk and text-vector files, `src/vision_worker.py` as data, `web/dist`, `VERSION` and non-PDF data; `check_base_bundle` refuses a build missing `web/dist/index.html`, `VERSION`, `data/sources.json` or the worker script; leaves OSTEP, uploads, the page cache, `index/visual`, Hugging Face caches and the entire vision runtime out |
+| `src/packaging.py` | 167 | builds the base PyInstaller payload: `bundle`-true manifest PDFs, their chunk and text-vector files, `src/vision_worker.py` as data, `web/dist`, `VERSION` and non-PDF data; `check_base_bundle` refuses a build missing `web/dist/index.html`, `VERSION`, `data/sources.json` or the worker script; leaves any `bundle: false` documents, uploads, the page cache, `index/visual`, Hugging Face caches and the entire vision runtime out |
 | `src/paths.py` | 212 | per-user settings folder, project index folder, bundles the frozen app's seed index and recursively adds missing bundled files under a lock so concurrent first-launch requests do not race, upload folder, log folder, bundled `vision/hf_home` lookup (used only as a legacy offline cache when present), `vision_worker()` path |
 | `src/settings.py` | 171 | the only module that reads/writes `settings.json`: defaults (local route, vision interpreter/model/device, hosted answer route), env overrides, atomic save |
 | `src/logs.py` | 103 | one rotating log file and hooks for uncaught exceptions; the folder opens from Settings |
@@ -80,7 +81,7 @@ January is report and submission only.
 | `src/desktop.py` | 134 | pywebview window around the loopback server: health probe so a second launch reuses a running API, `--dev` against Vite, fixed port for the session origin, persistent WebView2 profile (`private_mode=False`, `storage_path` under the app-data folder) so History survives restart, startup logging |
 | `web/` | 4,822 | React + Vite: full-bleed three-column shell, nav with upload plus, greeting and three sheet questions, a History page that reopens or deletes saved conversations, Documents split into Your PDFs and Demo library with a remove button, two explicit Text embedding and Image embedding phase rows (state, count and percentage) and a Cancel button while indexing, streamed conversation with clickable `[n]` and a Stop button (or Escape) that cancels the generation and keeps the partial text marked not saved, source rows with thumbnails, cited-page pane with an enlarged scrolling viewer, scope select, Settings page (answer route local or hosted, hosted provider/base URL/model/write-only API key, provider/model route, answer and embedding models, `top_k`, hybrid, base URL, timeout, Test, Open log folder; Page-image retrieval section with interpreter, device, image model, status, hardware compatibility note, install commands, refresh and rebuild hints), provider-aware first-run banner; black and white terminal themes |
 | `src/suggestions.py` | 44 | one real question per tag for the first screen, with the document the sheet expects |
-| `tests/` | 23 test files | 360 unittest checks for corpus bounds, loader, chunker, paths (frozen seed merge under a lock and a legacy bundled cache detected only when present), settings (including vision and hosted answer fields), vector cache, prefixes, search, page expansion, hybrid ranking, answer (local and hosted answer targets), chat, library (including staged visual indexing, rollback, degraded text-only upload and registry-write recovery), evaluation, page rendering, page-image retrieval (MaxSim, resumable builds, model/PDF guards, ranking, CLI, worker-backed embedder subprocess protocol over `.npz`), prompt titles, multi-provider transport and setup detection (including timeouts, reasoning flags and hosted Bearer auth), page-fusion retrieval and `VisualService` (including model-mismatch degradation), desktop persistent WebView2 storage, version/packaging honesty (one `VERSION`, non-bundled PDFs/index files and model caches left out, base-only payload with the worker script as data, missing base inputs refused), and the loopback API, including upload progress, cancel cleanup, a second upload refused while one runs, removal, a closed reader, the first-run setup probe, hosted answer route and local-vs-hosted settings, vision settings redaction/validation and `/api/vision`, degraded text-only upload, provider answer targets, interpreter discovery/probe cache/hardware compatibility, the standalone vision worker protocol, suggestion filtering and log setup |
+| `tests/` | 24 test files | 396 unittest checks for corpus bounds, loader, chunker, paths (frozen seed merge under a lock and a legacy bundled cache detected only when present), settings (including vision and hosted answer fields), vector cache, prefixes, search, page expansion, hybrid ranking, answer (local and hosted answer targets), chat, library (including staged visual indexing, rollback, degraded text-only upload and registry-write recovery), evaluation, page rendering, page-image retrieval (MaxSim, resumable builds, model/PDF guards, ranking, CLI, worker-backed embedder subprocess protocol over `.npz`), prompt titles, multi-provider transport and setup detection (including timeouts, reasoning flags and hosted Bearer auth), page-fusion retrieval and `VisualService` (including model-mismatch degradation), desktop persistent WebView2 storage, version/packaging honesty (one `VERSION`, non-bundled PDFs/index files and model caches left out, base-only payload with the worker script as data, missing base inputs refused), and the loopback API, including upload progress, cancel cleanup, a second upload refused while one runs, removal, a closed reader, the first-run setup probe, hosted answer route and local-vs-hosted settings, vision settings redaction/validation and `/api/vision`, degraded text-only upload, provider answer targets, interpreter discovery/probe cache/hardware compatibility, the standalone vision worker protocol, suggestion filtering and log setup |
 | `data/sources.json` | — | the manifest: 4 documents, licences, page ranges, with a `bundle` flag for installer inclusion |
 | `LICENSE`, `THIRD_PARTY.md` | — | MIT for the project code; per-document terms and sources |
 | `scripts/make_source_zip.py` | 94 | clean submission zip from `git ls-files`; rejects build, cache, venv, local PDF and `.env` paths |
@@ -103,7 +104,7 @@ January is report and submission only.
 | `tests/test_vision_worker.py` | 291 | auto XPU→CUDA→CPU runtime/dtype, explicit override refusals, probe missing/ready packages, load cache and legacy offline cache, load error codes, encode `.npz` for query/document and count/kind validation, `--probe` JSON, script-dir removal from `sys.path` |
 | `tests/test_providers.py` | 81 | local vs hosted `answer_target`, hosted-only fields and key isolation, lookup fallbacks, reasoning-effort support, unchanged local choices |
 | `tests/test_vision_setup.py` | 59 | setup-time hardware detection and wheel selection for Intel XPU, NVIDIA CUDA, CPU fallback and env override, without real GPU hardware |
-| `docs/eval/visual-eval.md` | - | Full Phase 2 result (ColSmol-500M, XPU, all 8 documents, 1,712 pages, 24/24 questions scored, 0 skipped): Hit@1 13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in top 5, mean warm query 0.73 s; earlier 256M OSTEP-subset partial run kept as history |
+| `docs/eval/visual-eval.md` | - | earlier 8-document run (included the four OSTEP chapters, removed in v1.0.2): full Phase 2 result (ColSmol-500M, XPU, all 8 documents, 1,712 pages, 24/24 questions scored, 0 skipped): Hit@1 13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in top 5, mean warm query 0.73 s; earlier 256M OSTEP-subset partial run kept as history |
 | `docs/eval/visual-eval.json` | - | Raw per-question ranks and top-k pages from the full 500M run; mean warm query 0.73 s |
 | `docs/eval/qwen-9b-perf.md` | — | qwen3.5-9b short performance check (3 questions): preloaded/warm state (load time not recorded), retrieval, first piece, total, citations, and why it is not a hand-score benchmark |
 | `docs/eval/qwen-9b-perf.json` | — | Raw timings and answers from that 3-question check |
@@ -111,8 +112,10 @@ January is report and submission only.
 | `docs/eval/hand-score-31-dec.md` | — | hand-scored answer-quality results (31 Dec): per-question scores and reasons, counts by tag, full answers |
 | `docs/eval/hand-score-31-dec.json` | — | raw answers from that run: evidence note, retrieved and cited pages, latency, full answer |
 
-Current numbers: **8 documents, 2,236 pages on disk, 1,712 selected pages (1,706 with text),
-5,988 chunks**, 5.5 MB of chunk JSON, and **5,988 vectors of 768 dimensions, 18.9 MB of `.npz`**.
+Current numbers: **4 documents, 2,177 pages on disk, 1,653 selected pages (1,652 with text),
+5,789 chunks**, 5.5 MB of chunk JSON, and **5,789 vectors of 768 dimensions, 18.3 MB of `.npz`**
+(4 vector files). The earlier 8-document corpus (including the four OSTEP chapters) had 2,236
+pages on disk, 1,712 selected, 5,988 chunks and 18.9 MB of vectors.
 
 ## 3. Twenty decisions, and the reason for each
 
@@ -124,8 +127,8 @@ Citations are the product. If a chunk straddles pages 41 and 42, the answer can 
 chunk; the chunker folds anything under 120 characters back into its neighbour.
 
 **b. Running headers and footers are removed, but only at the page edges.**
-"The Abstraction: The Process 3" appears on every page of an OSTEP chapter; "RP2040
-Datasheet" appears 615 times. Left in, they dominate the embedding for every chunk and make
+"The Abstraction: The Process 3" appeared on every page of an earlier OSTEP chapter (removed in
+v1.0.2); "RP2040 Datasheet" appears 615 times. Left in, they dominate the embedding for every chunk and make
 unrelated pages look similar. Detection: mask digits, look at the first/last two lines,
 drop any line that repeats across many pages. Restricting to edges is what stops a repeated
 figure caption in the middle of a page from being deleted.
@@ -164,7 +167,7 @@ temporary file, so a crash mid-build cannot leave a half-written matrix that lat
 valid.
 
 **h. Search is a matrix multiply, not a vector database.**
-5,988 vectors of 768 float32 values is 18.9 MB: one array. A top-5 query is one
+5,789 vectors of 768 float32 values is 18.3 MB: one array. A top-5 query is one
 `matrix @ query` plus an `argpartition`, a few milliseconds. Chroma or FAISS would add an
 install, a service and a failure mode without making this faster; they become reasonable if
 the corpus grows by an order of magnitude. Loading the vectors takes under a second, so the
@@ -179,7 +182,7 @@ normalises any reply containing that sentence to one string, because "the model 
 the prompt" is not a guarantee an evaluation can score.
 
 **j. Embeddings are built locally and only once.**
-5,988 chunks is roughly 5.5 MB of text, about 1.2 million tokens per full rebuild. Sending
+5,789 chunks is roughly 5.5 MB of text, about 1.2 million tokens per full rebuild. Sending
 that to a hosted embedding API would be a recurring bill and would move the corpus off the
 machine; local LM Studio does it in about 100 seconds, and the cache means it happens only
 when the chunker or the model changes. Text embeddings and page-image embeddings always stay
@@ -236,13 +239,13 @@ point at a different page. The heuristic is deliberately small and testable; a m
 rewrite is the upgrade if the tagged set shows it is needed.
 
 **p. User PDFs live in a registry, not in the curated corpus manifest.**
-`data/sources.json` describes the eight documents the report is about, so adding a user's
+`data/sources.json` describes the four documents the report is about, so adding a user's
 file there would make the report's data change every time someone imports a PDF.
 `src/library.py` writes `index/library.json` instead, with the source path, hash, page range
 and chunk count. Chunks and vectors still use the same hash-named cache, so an imported PDF
 is cached, scoped and searched exactly like a corpus document. The registry also makes
 `remove` safe: it refuses ids it did not add, so deleting an import cannot silently delete a
-corpus chapter.
+corpus document.
 
 **q. The answer streams; the returned object is still the whole answer.**
 A blinking cursor for twelve seconds looks like a hang. LM Studio streams Server-Sent Events,
@@ -269,9 +272,10 @@ coverage ratio was implemented, measured worse (it cost p6 five places), and rem
 rejections are recorded in `docs/hybrid-ranking.md`.
 
 **s. Page images are rendered, not collected from embedded images.**
-`Page.image_count` counts raster images only. The process state-transition figure on
-`ostep-cpu-intro` p6 is vector art — 17 drawing paths, 0 embedded images — and two of the three
-figure questions are like that. So the page stage renders each page with PyMuPDF at a fixed
+`Page.image_count` counts raster images only. On the earlier OSTEP chapter (removed in v1.0.2),
+the process state-transition figure on `ostep-cpu-intro` p6 is vector art — 17 drawing paths, 0
+embedded images — and two of the three
+figure questions were like that. So the page stage renders each page with PyMuPDF at a fixed
 DPI rather than harvesting bitmaps: one render per cited page, cached on disk by document hash,
 DPI and page number. `image_count` stays in the loader as a weak hint about scans, never as a
 figure detector. The renderer landed 19 Dec and the pane that shows these PNGs is built. `src/pageimage.py` renders each page with PyMuPDF at a fixed
@@ -289,10 +293,13 @@ liec), model load ~5-15 s, ~1 GB XPU memory; batch 4/8 were slower and batch 16 
 resumable by `scripts/build_visual_index.py` (pages can be encoded in batches of `--batch-size`,
 default 2, with a `Should I start pages X? [y/N]` prompt before each batch in a terminal;
 `--no-confirm` skips it), ~284 KB per page on disk, and `scripts/eval_visual.py` scores it on the
-tagged sheet. Full 500M run on 18 Dec: 1,712 pages built in 26.0 min on XPU (1,481 pages in that
-run, 231 already present); 24/24 questions scored, Hit@1 13/24 (54%), Hit@5 23/24 (96%),
-MRR 0.73, all 3 figure questions in the top 5, mean warm query 0.73 s. The earlier 256M run
-(59 OSTEP pages, 11 questions, 13 skipped) is kept as history in `docs/eval/visual-eval.md`.
+tagged sheet. On the earlier 8-document corpus, the full 500M run on 18 Dec built 1,712 pages in
+26.0 min on XPU (1,481 pages in that run, 231 already present); 24/24 questions scored, Hit@1
+13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in the top 5, mean warm query
+0.73 s. On the current 4-document corpus the repo visual index covers 1,653 pages (4 documents);
+the installed app index also holds user uploads (6 documents, 1,725 pages) and was not re-scored.
+The earlier 256M run (59 OSTEP pages, 11 questions, 13 skipped) is kept as history in
+`docs/eval/visual-eval.md`.
 No OCR is involved: the image retriever ranks
 pages, it never turns a picture into quoted text. Earlier notes that ColSmol was cut at the
 end of week 4 were wrong and were corrected on 16 Dec.
@@ -330,6 +337,12 @@ granularity. Readora is an application; this project is a pipeline with a thin U
 copying its structure would add folders without adding function.
 
 ## 5. Things testing caught (use these in the report)
+
+> **Historical runs:** the findings and evaluation runs in this section were recorded on the
+> earlier 8-document corpus and its 29-question sheet (24 answerable, 5 refusal), including the
+> four OSTEP chapters removed in v1.0.2. The current corpus has four documents and
+> `data/questions.jsonl` has 18 questions (13 answerable, 5 refusal); the numbers below are kept
+> as recorded and were not re-run on the reduced corpus.
 
 1. **A table was silently split across three chunks.** First version used a 1.5× hard cap;
    page 201 was 2,828 characters, so even the table branch split it. Raised the table cap to
@@ -438,7 +451,8 @@ The first pass on 12 Dec used 15 questions: 13 answerable and 2 absent-topic, sc
 in the top 5, 6/13 at rank 1 and MRR 0.71. On 15 Dec the sheet was expanded to 29 and the
 baseline re-recorded; the table below is the larger run.
 
-Twenty-nine questions (24 answerable, 5 absent-topic) are in `data/questions.jsonl`; each
+At the time, twenty-nine questions (24 answerable, 5 absent-topic) were in `data/questions.jsonl`;
+each
 expected page carries a note saying what on the page answers it, written before the run.
 `python -m src.evaluate` measures retrieval, and `--answers` also calls the model to score
 whether a cited page was expected and whether absent-topic questions were refused.
@@ -471,8 +485,9 @@ Dec 24-answer run below also put an expected page first in 12 of 24.
 
 ### Hand-scored answers, 31 Dec 2026
 
-The Phase 1 table scores citations, not prose. The fixed 24-answer set — every answerable question in
-`data/questions.jsonl` (q01–q13, q16–q26), with the five refusal questions excluded — was run through
+The Phase 1 table scores citations, not prose. At the time, the fixed 24-answer set — every
+answerable question then in `data/questions.jsonl` (q01–q13, q16–q26), with the five refusal
+questions excluded — was run through
 the current LM Studio build (`qwen3.5-4b`, top 5 pages, hybrid, the default `ask()` call) and each
 answer was read against its evidence note in `docs/eval/ground-truth.md`:
 
@@ -490,10 +505,11 @@ answer was read against its evidence note in `docs/eval/ground-truth.md`:
   and assigned the scores; it is one model and one run. q16 is the score another grader could
   reasonably call wrong.
 
-The script is `python scripts/run_hand_score.py --out docs/eval/hand-score-31-dec.json`; it runs
-`evaluate(..., answers=True)` for the 24 answerable questions and saves question, evidence note,
-retrieved and cited pages, latency and full answer. Scores and the complete answers are in
-`docs/eval/hand-score-31-dec.md`.
+The script is `python scripts/run_hand_score.py --out docs/eval/hand-score-31-dec.json`; at the
+time it ran `evaluate(..., answers=True)` for the 24 answerable questions and saved question,
+evidence note, retrieved and cited pages, latency and full answer. After v1.0.2 removed the 11
+OSTEP questions, it runs the 13 answerable questions that remain. Scores and the complete answers
+from that earlier run are in `docs/eval/hand-score-31-dec.md`.
 
 ## 6. Corpus and licensing
 
@@ -504,7 +520,11 @@ retrieved and cited pages, latency and full answer. Scores and the complete answ
 | RP2040 Datasheet | 615 | 91 | CC BY-ND 4.0 | yes, unmodified |
 
 The two CC BY works allow modification; the datasheet does not, hence the page-range approach.
-All four corpus documents are shipped unmodified in the installer. `data/sources.json` still
+All four corpus documents are shipped unmodified in the installer. The four OSTEP chapters used
+during development were removed from the corpus in v1.0.2 together with their 11 questions,
+`scripts/fetch_ostep.py` and all OSTEP-derived index files, so the current question sheet has 18
+questions (13 answerable, 5 refusal) — historical measurements on the earlier 29-question sheet
+are kept in `docs/eval/` and marked as such. `data/sources.json` still
 supports a `"bundle": false` flag for any future document that cannot be redistributed;
 `src/packaging.py` excludes such an entry's PDF, derived chunks/text vectors and page-image
 vectors from the PyInstaller payload, and the suggestion cards only include questions for
@@ -556,30 +576,34 @@ the before-and-after numbers can be watched in the window as well as the termina
 
 ## 8. Known limits (say these before an examiner finds them)
 
-- Retrieval has only been measured on 29 questions with hand-checked pages (24 answerable,
-  5 absent-topic). The full set is now in the prompt (24/24 inside top 5). In the frozen Ollama
-  pass another page was ranked first in 13 of 24 cases (Hit@1 46%, MRR 0.69); after the LM Studio
-  re-embed the retrieval-only re-run put an expected page first in 12 of 24 (Hit@1 50%, MRR 0.69),
-  and the 31 Dec 24-answer run's retrieved lists matched that count. Those questions were written by
-  the author after reading the corpus, so this is a baseline, not a blind benchmark; an
-  independent tagger is still the missing measurement. Five refusals is better than two but
-  still small, and q08's OSI answer is reconstructed from p33 prose because the complete stack
-  exists only in the p32 figure. The hand-score baseline on the LM Studio 4B build (31 Dec,
-  `docs/eval/hand-score-31-dec.md`) found 20/24 answers fully correct, 4 partly and 0 wrong; all 24
-  cited an expected page. q05 and q19 left out a major step or mechanism, q09 named a transition
-  that does not exist, and q16 still led with the relay-circuit sense (finding 14), so citation
-  accuracy alone does not certify an answer. The scoring is single-model, single-run and not blind,
-  and the five refusal questions are excluded from it. The page-image retriever (ColSmol-500M by
+- Retrieval was measured on the earlier 29-question sheet with hand-checked pages (24
+  answerable, 5 absent-topic) over the earlier 8-document corpus; the full set put 24/24 inside
+  top 5. In the frozen Ollama pass another page was ranked first in 13 of 24 cases (Hit@1 46%,
+  MRR 0.69); after the LM Studio re-embed the retrieval-only re-run put an expected page first in
+  12 of 24 (Hit@1 50%, MRR 0.69), and the 31 Dec 24-answer run's retrieved lists matched that
+  count. Those questions were written by the author after reading the corpus, so this is a
+  baseline, not a blind benchmark; an independent tagger is still the missing measurement. Five
+  refusals is better than two but still small, and q08's OSI answer is reconstructed from p33
+  prose because the complete stack exists only in the p32 figure. **After v1.0.2 removed the four
+  OSTEP chapters and their 11 questions, the remaining sheet has 18 questions (13 answerable, 5
+  refusal) over 4 documents; the metrics above were not re-measured on the reduced corpus.** The
+  hand-score baseline on the LM Studio 4B build (31 Dec, `docs/eval/hand-score-31-dec.md`) found
+  20/24 answers fully correct, 4 partly and 0 wrong; all 24 cited an expected page. Three of the
+  four partly answers (q05, q09, q16) belonged to OSTEP and are no longer in the sheet; q19
+  (states right, cross-coupled NOR feedback omitted) remains. Citation accuracy alone does not
+  certify an answer. The scoring is single-model, single-run and not blind, and the five refusal
+  questions were excluded from it. The page-image retriever (ColSmol-500M by
   default, 256M selectable; MaxSim over rendered pages) is the final feature; its index is
   built offline at ~0.85-0.90 s per 120-DPI page on the Arc XPU (vs 15.9-17.4 s/page CPU on
   OSTEP and ~19.7 s/page on liec) and ~284 KB per page. It ranks pages by picture but does not
   OCR them, so a scanned page still yields no quotable text and a question that describes only a
   figure is retrieved only when its image index is built and the wording resembles the figure's
-  content. The full 500M index covers all eight documents and 1,712 pages (26.0 min on XPU) and
-  the full 24-question Phase 2 score is Hit@1 13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3
-  figure questions in the top 5; the only expected page outside the top 5 is q02 at rank 6
-  (`docs/eval/visual-eval.md`). The earlier 256M OSTEP-subset partial run (11 questions scored,
-  13 skipped, Hit@1 5/11, Hit@5 9/11, MRR 0.58) is kept as history. Raw
+  content. On the earlier 8-document corpus the full 500M index covered all eight documents and
+  1,712 pages (26.0 min on XPU) and the full 24-question Phase 2 score was Hit@1 13/24 (54%),
+  Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in the top 5; the only expected page
+  outside the top 5 was q02 at rank 6 (`docs/eval/visual-eval.md`). The earlier 256M OSTEP-subset
+  partial run (11 questions scored, 13 skipped, Hit@1 5/11, Hit@5 9/11, MRR 0.58) is kept as
+  history. Raw
   MaxSim scores are not comparable to cosine or across models (the same page scored 17.41
   under ColSmol-500M and 17.40 under 256M), so it stays a separate ranker rather than a fused
   weight.
@@ -605,10 +629,12 @@ the before-and-after numbers can be watched in the window as well as the termina
   latency were not measured. A failure is reported at the end of the job; an uploaded PDF can
   be removed from the Documents page and the demo library is refused. Scanned PDFs are still
   refused rather than OCR'd.
-- Answer quality now has one hand-scored baseline, not a general measure. On 31 Dec the fixed
-  24-answer set (the five refusal questions excluded) was run on LM Studio `qwen3.5-4b` and read
+- Answer quality has one hand-scored baseline from the earlier 8-document corpus, not a general
+  measure. On 31 Dec the fixed 24-answer set (the five refusal questions excluded) was run on LM
+  Studio `qwen3.5-4b` and read
   against `docs/eval/ground-truth.md`: 20 correct, 4 partly, 0 wrong, all 24 citing an expected
-  page (`docs/eval/hand-score-31-dec.md`). The partly answers are explained there; there were no
+  page (`docs/eval/hand-score-31-dec.md`). Three of the partly answers (q05, q09, q16) were
+  OSTEP questions removed in v1.0.2; q19 remains. The partly answers are explained there; there were no
   wrong or refused answers to answerable questions in that run, the scoring is not blind or
   independent, and it is one model and one run. There is still no hallucination rate, no
   long-answer check, no second model's scores, and a 4B model can misread a source or write a
@@ -626,16 +652,19 @@ the before-and-after numbers can be watched in the window as well as the termina
   through the same HTTP API but has not been timed here; retries cover transport drops, not a
   GPU driver that keeps crashing.
 - The vector cache is tied to `text-embedding-nomic-embed-text-v1.5`, its task prefix and the
-  chunk file. Changing any of them rebuilds all 5,988 vectors, 99.5 s on this machine.
+  chunk file. Changing any of them rebuilds all 5,789 vectors on the current corpus (earlier
+  8-document run: 5,988 vectors, 99.5 s on this machine).
 - Table chunks run to ~3,200 characters, 4× text chunks. If short table questions miss,
   split table pages at register headings instead of by size.
 - Vector diagrams (pinouts, block diagrams) contribute no text. The rendered cited-page pane
   lets a reader see them; the page-image retriever (`src/visual.py`, ColSmol-500M MaxSim) also
-  ranks them by picture over the full 1,712-page index (built in 26.0 min on the Arc XPU,
-  ~500 MB on disk); its full Phase 2 retrieval score is Hit@1 13/24 (54%), Hit@5 23/24 (96%),
-  MRR 0.73, all 3 figure questions in the top 5. Fusing it with text retrieval (RRF: text top-5
-  + visual top-10, visual weight 1.0) scored Hit@1 14/24, Hit@5 24/24, MRR 0.750 against
-  text-only Hit@1 12/24, MRR 0.701. It is a separate modality that supplements text retrieval,
+  ranks them by picture. On the earlier 8-document corpus the index covered 1,712 pages (built
+  in 26.0 min on the Arc XPU, ~500 MB on disk); its full Phase 2 retrieval score was Hit@1
+  13/24 (54%), Hit@5 23/24 (96%), MRR 0.73, all 3 figure questions in the top 5. Fusing it with
+  text retrieval (RRF: text top-5 + visual top-10, visual weight 1.0) scored Hit@1 14/24,
+  Hit@5 24/24, MRR 0.750 against text-only Hit@1 12/24, MRR 0.701. The current repo visual
+  index covers the 4 remaining documents (1,653 pages). It is a separate modality that
+  supplements text retrieval,
   its score is not a cosine, it does not OCR, and a question that describes only a figure may
   still need topic words in the query; the rendered pane stays how a reader sees the diagram.
   The base installer ships no vision runtime, model cache or page-image vectors: the user
@@ -663,7 +692,7 @@ Context limits, cost, and no page-level grounding. Retrieval also lets a 4B loca
 answer from three pages instead of 600.
 
 **Why run the models locally instead of calling an API?**
-Embedding the corpus is 5,988 chunks, about 1.2 million tokens per rebuild. A hosted
+Embedding the corpus is 5,789 chunks (earlier 8-document corpus: 5,988), about 1.2 million tokens per rebuild. A hosted
 embedding API would charge for that every time the chunker changes and would mean sending
 the corpus out. Local LM Studio does it in about 100 seconds, once, and caches the result.
 Per question, only the question and retrieved pages are sent to the answer model, and by
@@ -672,7 +701,7 @@ default those stay on the machine too. Settings can opt in to a hosted answer-on
 still never leave the machine.
 
 **Why not use a vector database (Chroma, FAISS)?**
-The whole index is 5,988 × 768 floats, 18.9 MB, and one matrix multiply finds the top five in
+The whole index is 5,789 × 768 floats, 18.3 MB, and one matrix multiply finds the top five in
 milliseconds. A database adds an install, a background service and a failure mode without
 making this faster; the vectors would still be built the same way. Revisit if the corpus
 grows by an order of magnitude.
@@ -697,8 +726,11 @@ Text retrieval cannot see a pinout diagram. The page model embeds an image of th
 cheap and precise; images are added for tables and figures.
 
 **How do you know retrieval improved?**
-25–30 questions with a known page and a tag (`text`, `table`, `figure`, `not-in-docs`),
-five never used for tuning, scored before and after each change, per tag.
+The tagged sheet has 18 questions on the current corpus (13 answerable, 5 refusal) after the
+OSTEP questions were removed in v1.0.2; earlier runs used 25–30 questions with a known page and
+a tag (`text`, `table`, `figure`, `not-in-docs`), five never used for tuning, scored before and
+after each change, per tag. The recorded metrics predate the removal and have not been re-run on
+the 18-question sheet.
 
 **How does a conversation keep context without an extra model call?**
 Two small pieces. A follow-up rule ("and…", "what about…") prepends the previous question
@@ -731,14 +763,14 @@ would silently never persist. `%LOCALAPPDATA%` is writable and per user. The ind
 opposite case: it has to travel to the demo laptop, so it stays with the project.
 
 **How do you know the loader and chunker still work after a change?**
-319 automated checks run in about half a minute: `python -m unittest discover -s tests`. They
+396 automated checks run in about a minute: `python -m unittest discover -s tests`. They
 build their own PDFs, so they do not depend on the corpus, and they pin the rules the
 report claims — page numbering, no cross-page chunks, table pages kept whole, ranking by
 cosine, BM25 and the repeated-term gate, citations mapped back to pages, page expansion
 deduping by page, document scoping, follow-up retrieval, and both answer profiles.
 
 **Why cache vectors on disk instead of embedding at startup?**
-Embedding 5,988 chunks takes minutes; the corpus does not change between questions. The
+Embedding 5,789 chunks takes minutes; the corpus does not change between questions. The
 cache key is the chunk file's hash, the model name and the document prefix, so the vectors
 are reused only while they are still correct.
 
@@ -760,4 +792,4 @@ ColSmol cache or demo page-image vectors. Code written with an AI coding agent a
 programmer; every file was run locally against the real PDFs, and the numbers in this
 document come from those runs, not from estimates. The loader, chunker, paths, settings,
 vector cache, search, page expansion, page-image retrieval, worker protocol, provider routes
-and answer prompt are covered by 360 automated tests (standard-library `unittest`).
+and answer prompt are covered by 396 automated tests (standard-library `unittest`).
