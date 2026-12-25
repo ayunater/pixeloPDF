@@ -14,7 +14,7 @@ Ctrl-C is safe: the next run skips what exists and continues. Up to
 ``--batch-size`` pages (default 2) are rendered and passed to the encoder per
 call. ``--limit`` builds the first few pages of a document for a quick trial.
 
-    python scripts/build_visual_index.py --doc ostep-cpu-intro
+    python scripts/build_visual_index.py --doc liec-dc
     python scripts/build_visual_index.py --limit 8 --doc liec-dc
     python scripts/build_visual_index.py --no-confirm      # unattended run
     python scripts/build_visual_index.py                 # every corpus page

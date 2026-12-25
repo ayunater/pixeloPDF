@@ -180,11 +180,13 @@ class PackagingTest(unittest.TestCase):
         ):
             self.assertIn(excluded, spec)
 
-    def test_real_manifest_excludes_ostep_from_the_bundle(self) -> None:
+    def test_real_manifest_bundles_only_the_four_corpus_documents(self) -> None:
         root = Path(__file__).resolve().parent.parent
         bundled = packaging.bundled_doc_ids(root)
-        self.assertFalse(any(doc.startswith("ostep-") for doc in bundled))
-        self.assertTrue({"liec-dc", "liec-digital", "cn-systems-approach", "rp2040-datasheet"} <= bundled)
+        self.assertEqual(
+            bundled,
+            {"liec-dc", "liec-digital", "cn-systems-approach", "rp2040-datasheet"},
+        )
 
 
 if __name__ == "__main__":

@@ -81,13 +81,12 @@ January is report and submission only.
 | `web/` | 4,822 | React + Vite: full-bleed three-column shell, nav with upload plus, greeting and three sheet questions, a History page that reopens or deletes saved conversations, Documents split into Your PDFs and Demo library with a remove button, two explicit Text embedding and Image embedding phase rows (state, count and percentage) and a Cancel button while indexing, streamed conversation with clickable `[n]` and a Stop button (or Escape) that cancels the generation and keeps the partial text marked not saved, source rows with thumbnails, cited-page pane with an enlarged scrolling viewer, scope select, Settings page (answer route local or hosted, hosted provider/base URL/model/write-only API key, provider/model route, answer and embedding models, `top_k`, hybrid, base URL, timeout, Test, Open log folder; Page-image retrieval section with interpreter, device, image model, status, hardware compatibility note, install commands, refresh and rebuild hints), provider-aware first-run banner; black and white terminal themes |
 | `src/suggestions.py` | 44 | one real question per tag for the first screen, with the document the sheet expects |
 | `tests/` | 23 test files | 360 unittest checks for corpus bounds, loader, chunker, paths (frozen seed merge under a lock and a legacy bundled cache detected only when present), settings (including vision and hosted answer fields), vector cache, prefixes, search, page expansion, hybrid ranking, answer (local and hosted answer targets), chat, library (including staged visual indexing, rollback, degraded text-only upload and registry-write recovery), evaluation, page rendering, page-image retrieval (MaxSim, resumable builds, model/PDF guards, ranking, CLI, worker-backed embedder subprocess protocol over `.npz`), prompt titles, multi-provider transport and setup detection (including timeouts, reasoning flags and hosted Bearer auth), page-fusion retrieval and `VisualService` (including model-mismatch degradation), desktop persistent WebView2 storage, version/packaging honesty (one `VERSION`, non-bundled PDFs/index files and model caches left out, base-only payload with the worker script as data, missing base inputs refused), and the loopback API, including upload progress, cancel cleanup, a second upload refused while one runs, removal, a closed reader, the first-run setup probe, hosted answer route and local-vs-hosted settings, vision settings redaction/validation and `/api/vision`, degraded text-only upload, provider answer targets, interpreter discovery/probe cache/hardware compatibility, the standalone vision worker protocol, suggestion filtering and log setup |
-| `data/sources.json` | — | the manifest: 8 documents, licences, page ranges, and `bundle: false` on the four OSTEP chapters |
-| `LICENSE`, `THIRD_PARTY.md` | — | MIT for the project code; per-document terms and sources, including why OSTEP is not redistributed in the installer |
-| `scripts/fetch_ostep.py` | 82 | downloads the four free OSTEP chapters from the official URLs into `data/pdfs/` for a local checkout |
+| `data/sources.json` | — | the manifest: 4 documents, licences, page ranges, with a `bundle` flag for installer inclusion |
+| `LICENSE`, `THIRD_PARTY.md` | — | MIT for the project code; per-document terms and sources |
 | `scripts/make_source_zip.py` | 94 | clean submission zip from `git ls-files`; rejects build, cache, venv, local PDF and `.env` paths |
 | `web/scripts/upload-check.mjs` | 105 | Edge check for upload progress, Cancel cleanup and a successful add/remove |
 | `docs/pdf-list.md` | — | bibliography: title, source, licence, page count |
-| `data/questions.jsonl` | 29 | tagged question sheet: question, expected page(s), tag, and the evidence note |
+| `data/questions.jsonl` | 18 | tagged question sheet: question, expected page(s), tag, and the evidence note |
 | `docs/eval/phase1-text.md` | — | the recorded Phase 1 run: per-tag scores plus per-question rank and cited pages |
 | `scripts/detect_vision_torch.py` | 98 | hardware probe used by the setup script: picks `xpu` (Intel Arc + driver >= `32.0.101.9033`), `cuda` (`nvidia-smi` present) or `cpu`, honoring `PIXELOPDF_VISION_TORCH` |
 | `scripts/setup-vision.bat` | 106 | one-time setup for the page-image retriever in a source checkout: upgrades pip, installs the matching PyTorch/torchvision wheels (XPU, CUDA or CPU), `sentence-transformers[image]`, `peft` and `accelerate`, and prefetches the ColSmol-256M and 500M weights |
@@ -108,7 +107,7 @@ January is report and submission only.
 | `docs/eval/visual-eval.json` | - | Raw per-question ranks and top-k pages from the full 500M run; mean warm query 0.73 s |
 | `docs/eval/qwen-9b-perf.md` | — | qwen3.5-9b short performance check (3 questions): preloaded/warm state (load time not recorded), retrieval, first piece, total, citations, and why it is not a hand-score benchmark |
 | `docs/eval/qwen-9b-perf.json` | — | Raw timings and answers from that 3-question check |
-| `scripts/run_hand_score.py` | 165 | runs the fixed 24-answer set (every answerable question) through `evaluate(..., answers=True)` and writes raw answers, sources and latency for hand scoring; it never labels an answer |
+| `scripts/run_hand_score.py` | 165 | runs every answerable question in the sheet through `evaluate(..., answers=True)` and writes raw answers, sources and latency for hand scoring; it never labels an answer |
 | `docs/eval/hand-score-31-dec.md` | — | hand-scored answer-quality results (31 Dec): per-question scores and reasons, counts by tag, full answers |
 | `docs/eval/hand-score-31-dec.json` | — | raw answers from that run: evidence note, retrieved and cited pages, latency, full answer |
 
@@ -500,24 +499,18 @@ retrieved and cited pages, latency and full answer. Scores and the complete answ
 
 | Document | Pages | Indexed | Licence | Shipped in the installer |
 | --- | --- | --- | --- | --- |
-| OSTEP ch. 4, 5, 18, 26 | 59 | 59 | free PDF, (c) Arpaci-Dusseau; not open source | no (chapters, chunks and vectors left out) |
 | Lessons In Electric Circuits I, IV | 1,073 | 1,073 | CC BY | yes, unmodified |
 | Computer Networks: A Systems Approach v6.1 | 489 | 489 | CC BY 4.0 | yes, unmodified |
 | RP2040 Datasheet | 615 | 91 | CC BY-ND 4.0 | yes, unmodified |
 
 The two CC BY works allow modification; the datasheet does not, hence the page-range approach.
-OSTEP is free to download from the authors, but its preface says "free" does not mean open
-source, the book is copyrighted with the usual protections, and the authors ask readers to link
-to the chapters instead of making local copies. It is therefore not redistributed in the
-installer: `data/sources.json` marks the four chapters `"bundle": false`, `src/packaging.py`
-excludes their PDFs, derived chunks/text vectors and page-image vectors from the PyInstaller
-payload, and the suggestion
-cards only include questions for documents actually in the index. A local checkout gets them
-with `python scripts/fetch_ostep.py`; an installed app asks the user to download them from the
-official OSTEP site and add them on Documents. `LICENSE` is MIT for the project code and
-`THIRD_PARTY.md` records each document's terms and source. PDFs are git-ignored; the manifest
-and bibliography are committed, so the repo still records exactly what the index was built
-from.
+All four corpus documents are shipped unmodified in the installer. `data/sources.json` still
+supports a `"bundle": false` flag for any future document that cannot be redistributed;
+`src/packaging.py` excludes such an entry's PDF, derived chunks/text vectors and page-image
+vectors from the PyInstaller payload, and the suggestion cards only include questions for
+documents actually in the index. `LICENSE` is MIT for the project code and `THIRD_PARTY.md`
+records each document's terms and source. PDFs are git-ignored; the manifest and bibliography
+are committed, so the repo still records exactly what the index was built from.
 
 ## 7. Against the plan
 

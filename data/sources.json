@@ -2,38 +2,6 @@
   "note": "The corpus. pdf files live in data/pdfs (git-ignored); this file is the committed manifest. Set pages to '' for the whole document, or a comma list like '9-120,583-600' to index only those pages.",
   "sources": [
     {
-      "file": "ostep-cpu-intro.pdf",
-      "title": "OSTEP, Ch. 4 The Abstraction: The Process",
-      "licence": "Free PDF, (c) Arpaci-Dusseau",
-      "topic": "OS, text",
-      "pages": "",
-      "bundle": false
-    },
-    {
-      "file": "ostep-cpu-api.pdf",
-      "title": "OSTEP, Ch. 5 Interlude: Process API",
-      "licence": "Free PDF, (c) Arpaci-Dusseau",
-      "topic": "OS, text + code",
-      "pages": "",
-      "bundle": false
-    },
-    {
-      "file": "ostep-vm-paging.pdf",
-      "title": "OSTEP, Ch. 18 Paging",
-      "licence": "Free PDF, (c) Arpaci-Dusseau",
-      "topic": "OS, worked examples",
-      "pages": "",
-      "bundle": false
-    },
-    {
-      "file": "ostep-threads-intro.pdf",
-      "title": "OSTEP, Ch. 26 Concurrency: An Introduction",
-      "licence": "Free PDF, (c) Arpaci-Dusseau",
-      "topic": "OS, text + figures",
-      "pages": "",
-      "bundle": false
-    },
-    {
       "file": "liec-dc.pdf",
       "title": "Lessons In Electric Circuits, Vol. I (DC)",
       "licence": "CC BY, (c) Tony R. Kuphaldt",

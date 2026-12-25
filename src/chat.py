@@ -17,7 +17,7 @@ from the model's prose.
 
     python -m src.chat
     python -m src.chat --doc rp2040-datasheet
-    python -m src.chat --doc ostep-cpu-intro --detailed
+    python -m src.chat --doc liec-dc --detailed
 
 Type `/exit` to leave, `/sources` to reprint the last answer's pages.
 """

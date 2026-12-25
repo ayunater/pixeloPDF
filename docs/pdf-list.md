@@ -7,36 +7,25 @@ the report's references.
 PDFs live in `data/pdfs/` and are **not committed** (git-ignored). This file is committed,
 so it doubles as the bibliography.
 
-The installer ships only the four redistributable documents (Lessons In Electric Circuits
-I and IV, Computer Networks, RP2040 datasheet). The four OSTEP chapters are free downloads
-from the authors but are copyrighted and not open source (see `THIRD_PARTY.md`), so
-`data/sources.json` marks them `"bundle": false` and the packaged app leaves their PDFs,
-chunks and vectors out. Run `python scripts/fetch_ostep.py` in a source checkout to download
-the official chapters into `data/pdfs/`, or download them from the OSTEP site and add them
-on the Documents page in the installed app.
+The installer ships the four corpus documents (Lessons In Electric Circuits I and IV,
+Computer Networks, RP2040 datasheet). `data/sources.json` is the manifest; the packaged app
+leaves out any entry marked `"bundle": false` together with its PDF, chunks and vectors.
 
 ## Documents
 
 | # | Document | File | Pages | Licence | Role in the test set | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | OSTEP, Ch. 4 "The Abstraction: The Process" | `ostep-cpu-intro.pdf` | 13 | Free PDF, © Arpaci-Dusseau | text questions, definitions, one figure | added |
-| 2 | RP2040 Datasheet (pages 9-60, 195-215, 583-600 indexed) | `rp2040-datasheet.pdf` | 615 (91 indexed) | CC BY-ND 4.0 | table + figure questions: pinouts, registers, electrical specs | added |
-| 3 | OSTEP, Ch. 5 "Interlude: Process API" | `ostep-cpu-api.pdf` | 15 | Free PDF, © Arpaci-Dusseau | text + code questions | added |
-| 4 | OSTEP, Ch. 18 "Paging" | `ostep-vm-paging.pdf` | 15 | Free PDF, © Arpaci-Dusseau | worked examples, small tables | added |
-| 5 | OSTEP, Ch. 26 "Concurrency: An Introduction" | `ostep-threads-intro.pdf` | 16 | Free PDF, © Arpaci-Dusseau | text questions, diagrams | added |
-| 6 | Lessons In Electric Circuits, Vol. I (DC) | `liec-dc.pdf` | 557 | CC BY | circuit diagrams, formulas, worked examples | added |
-| 7 | Lessons In Electric Circuits, Vol. IV (Digital) | `liec-digital.pdf` | 516 | CC BY | diagrams, truth tables | added |
-| 8 | Computer Networks: A Systems Approach, v6.1 | `cn-systems-approach.pdf` | 489 | CC BY 4.0 | protocol questions, layered diagrams | added |
+| 1 | Lessons In Electric Circuits, Vol. I (DC) | `liec-dc.pdf` | 557 | CC BY | circuit diagrams, formulas, worked examples | added |
+| 2 | Lessons In Electric Circuits, Vol. IV (Digital) | `liec-digital.pdf` | 516 | CC BY | diagrams, truth tables | added |
+| 3 | Computer Networks: A Systems Approach, v6.1 | `cn-systems-approach.pdf` | 489 | CC BY 4.0 | protocol questions, layered diagrams | added |
+| 4 | RP2040 Datasheet (pages 9-60, 195-215, 583-600 indexed) | `rp2040-datasheet.pdf` | 615 (91 indexed) | CC BY-ND 4.0 | table + figure questions: pinouts, registers, electrical specs | added |
 
-Total: 2,236 pages on disk, 1,712 selected, 1,706 with text, 5,988 chunks.
+Total: 2,177 pages on disk, 1,653 selected, 1,652 with text, 5,789 chunks.
 
 ## Sources and attribution
 
 Paste these into the report's references.
 
-- **OSTEP** — Arpaci-Dusseau, R. H. and Arpaci-Dusseau, A. C., *Operating Systems: Three
-  Easy Pieces*. Free chapter PDFs: <https://pages.cs.wisc.edu/~remzi/OSTEP/>.
-  The book is free in PDF form; use the free per-chapter files, not the paid full book.
 - **RP2040 Datasheet** — Raspberry Pi Ltd, *RP2040 Datasheet*, CC BY-ND 4.0.
   <https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf>
   ND: the file must stay unmodified. Do not cut pages out of it and redistribute;
@@ -55,13 +44,9 @@ Paste these into the report's references.
 
 | File | Pages | Indexed | Characters | Chunks | Empty pages |
 | --- | --- | --- | --- | --- | --- |
-| `ostep-cpu-intro.pdf` | 13 | 13 | 29,484 | 48 | 0 |
-| `ostep-cpu-api.pdf` | 15 | 15 | 35,608 | 50 | 0 |
-| `ostep-vm-paging.pdf` | 15 | 15 | 34,960 | 53 | 0 |
-| `ostep-threads-intro.pdf` | 16 | 16 | 41,407 | 55 | 0 |
-| `liec-dc.pdf` | 557 | 557 | 1,174,769 | 1,643 | 0 |
-| `liec-digital.pdf` | 516 | 516 | 1,057,984 | 1,409 | 0 |
-| `cn-systems-approach.pdf` | 489 | 489 | 1,457,885 | 2,504 | 1 |
+| `liec-dc.pdf` | 557 | 557 | 1,174,769 | 1,641 | 0 |
+| `liec-digital.pdf` | 516 | 516 | 1,057,984 | 1,407 | 0 |
+| `cn-systems-approach.pdf` | 489 | 489 | 1,457,885 | 2,506 | 1 |
 | `rp2040-datasheet.pdf` | 615 | 91 | 1,938,952 | 235 | 0 |
 
 These are printed pages, so a citation is the number you would type into a PDF viewer.
@@ -78,7 +63,6 @@ These are printed pages, so a citation is the number you would type into a PDF v
    keeps the CC BY-ND file unmodified.
 3. Datasheet "figure" questions have diagrams that are vector and carry no text of their own.
    The ColSmol page-image retriever finds pages by their picture once its image index is
-   built (`src/visual.py`, `scripts/build_visual_index.py`); a 256M run indexed the four OSTEP
-   chapters (59 pages), and the default was switched to 500M with the full build running.
+   built (`src/visual.py`, `scripts/build_visual_index.py`); the default is ColSmol-500M.
    The rendered cited page still shows the diagram. No OCR: a figure is ranked as an image,
    not quoted as text.

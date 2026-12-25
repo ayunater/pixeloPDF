@@ -14,11 +14,11 @@ ask that interpreter to probe/load/encode. Existing ``index/visual`` vectors
 and a Hugging Face cache are reused from the user's data folder when the image
 model is unchanged; otherwise they are rebuilt.
 
-The bundler still enforces the licence boundary: the OSTEP chapters are
-copyrighted, so ``data/sources.json`` marks them ``"bundle": false`` and the
-PyInstaller spec calls :func:`bundled_datas` to leave those PDFs and their
-derived files out of the installed app. Users who want them can download the
-official chapters and add them on the Documents page.
+The bundler still enforces the manifest's licence boundary: any entry marked
+``"bundle": false`` is left out of the installed app together with its PDF and
+derived index files, because the PyInstaller spec calls :func:`bundled_datas`.
+The current corpus marks no entries that way, but the flag remains for
+documents that cannot be redistributed.
 
 The relative order of vision vs. page / model availability mirrors the old
 bundle: text-only still works when no vision interpreter is configured.

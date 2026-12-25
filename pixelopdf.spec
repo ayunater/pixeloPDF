@@ -28,9 +28,9 @@ from src.packaging import bundled_datas, check_base_bundle
 # VERSION, data manifest, standalone vision worker data script).
 check_base_bundle(SPEC_ROOT)
 
-# web/dist, VERSION, data files, the redistributable PDFs, their seed chunks
-# and text vectors, plus src/vision_worker.py as data. Non-redistributable PDFs
-# (OSTEP, marked "bundle": false in data/sources.json), uploads, page cache,
+# web/dist, VERSION, data files, the corpus PDFs, their seed chunks
+# and text vectors, plus src/vision_worker.py as data. PDFs marked "bundle":
+# false in data/sources.json (if any), uploads, page cache,
 # Hugging Face weights and index/visual vectors stay out.
 datas = bundled_datas(SPEC_ROOT)
 datas += collect_data_files("webview")

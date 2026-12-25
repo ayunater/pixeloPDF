@@ -17,13 +17,13 @@
 
 **pixeloPDF** is a self-contained Windows desktop assistant for technical PDFs: ask a question or follow-up, get an answer grounded in your own documents with clickable citations, and see the cited page rendered beside it. Text retrieval comes first; a user-managed ColSmol page-image retriever finds figure pages, and Reciprocal Rank Fusion combines both. Runs on local models by default (LM Studio); only the answer call can optionally send the question and retrieved pages to a hosted API — retrieval, embeddings and indexes always stay on your machine.
 
-> **Status (25 Dec 2026):** project complete — every planned feature built · **396 tests passing** · installer rebuilt (v1.0.1: image-model cache copies the adapter's base model too, rebuild progress shows the current stage/document/page) and smoke-tested on this machine · CI running on GitHub Actions · three external checks pending below. Earlier dates and states in the full record are kept as written.
+> **Status (25 Dec 2026):** project complete — every planned feature built · **396 tests passing** · installer rebuilt (v1.0.2: OSTEP chapters, questions and leftover index files removed; includes v1.0.1's image-model cache and rebuild-progress fixes) and smoke-tested on this machine · CI running on GitHub Actions · three external checks pending below. Earlier dates and states in the full record are kept as written.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    PDF["PDFs<br/>8 docs · 2,236 pages"] --> CHUNK["Load + chunk<br/>5,988 chunks"]
+    PDF["PDFs<br/>4 docs · 2,177 pages"] --> CHUNK["Load + chunk<br/>5,789 chunks"]
     CHUNK --> EMBED["Text vectors<br/>768-d · nomic"]
     CHUNK -. selected pages .-> IMG["ColSmol page-image index<br/>MaxSim · user-managed PyTorch"]
     EMBED --> TEXT["Text retrieval<br/>cosine + BM25"]
@@ -61,12 +61,14 @@ flowchart LR
 
 | | Measure | Result |
 | :-- | --- | --- |
-| 📚 | **Corpus** | 8 documents · 2,236 pages on disk · 1,712 selected (1,706 with text) · 5,988 chunks · 768-d vectors (18.9 MB) |
+| 📚 | **Corpus** | 4 documents · 2,177 pages on disk · 1,653 selected (1,652 with text) · 5,789 chunks · 768-d vectors (18.3 MB) |
 | 🔎 | **Text retrieval** (LM Studio re-embed) | 24/24 expected pages in top 5 · Hit@1 50% (12/24) · MRR 0.69 |
 | 🖼️ | **Page-image retrieval** (ColSmol-500M, full 1,712 pages) | Hit@1 13/24 (54%) · Hit@5 23/24 (96%) · MRR 0.73 · all 3 figure questions in top 5 |
 | ⚡ | **Fused text + image** (RRF) | Hit@1 14/24 · Hit@5 24/24 · MRR 0.750 |
 | 🧠 | **Hand-scored answers** (24 answerable questions, `qwen3.5-4b`, author-scored) | 20 correct · 4 partly · 0 wrong · all 24 cited an expected page · mean 22.9 s |
 | 🧪 | **Checks** | 396 unittest checks · packaging check · real-Edge UI scripts for settings, upload/cancel, pane, history and stop |
+
+> Retrieval, page-image and answer metrics above were measured on the earlier eight-document corpus and 29-question sheet; the four non-OSTEP documents and the 18-question sheet remain.
 
 ## Quick start
 
@@ -272,8 +274,9 @@ an actionable message if `web/dist/index.html`, `VERSION`, `data/sources.json` o
 `src/vision_worker.py` is missing. It uses `.venv\Scripts\python.exe` by default; set
 `PIXELOPDF_BUILD_PY` to point at another build interpreter. The base payload includes the
 redistributable PDFs, their seed chunks and text vectors, `src/vision_worker.py` (as data),
-`web/dist`, `VERSION` and non-PDF data. It excludes `bundle: false` OSTEP PDFs and all their
-index files, user uploads, `index/visual` page-image vectors, any Hugging Face model cache and
+`web/dist`, `VERSION` and non-PDF data. It excludes any manifest entry marked `bundle: false`
+along with its index files, user uploads, `index/visual` page-image vectors, any Hugging Face
+model cache and
 the entire vision runtime (PyTorch, torchvision, transformers, sentence-transformers, peft,
 accelerate and their native libraries); `pixelopdf.spec` also excludes those packages from
 PyInstaller's static analysis. So the installed base app needs no Python and no pip, while
@@ -312,7 +315,7 @@ Then, from any folder in a new PowerShell window:
 ```powershell
 ask "what states can a process be in" --detailed
 ask --doc rp2040-datasheet "which registers set the output level of a gpio pin"
-ragchat --doc ostep-cpu-intro
+ragchat --doc liec-dc
 rag -m src.search --docs
 ```
 
@@ -338,12 +341,11 @@ pixelopdf/
   .env.example         copy to .env for local overrides; every key is optional
   desktop.py           PyInstaller entry point
   pixelopdf.spec    PyInstaller spec (onedir); build-*.bat and installer.iss wrap it
-  scripts/fetch_ostep.py      download the free OSTEP chapters for a local checkout
   scripts/setup-vision.bat    install the XPU/CUDA/CPU vision runtime and prefetch ColSmol weights
   scripts/smoke_vision.py     encode one real page on the selected vision runtime
   scripts/build_visual_index.py  resumable per-page ColSmol index builder
   scripts/make_source_zip.py  clean source zip from tracked files (no build/cache output)
-  scripts/run_hand_score.py   run the 24 answerable questions and save raw answers for hand scoring
+  scripts/run_hand_score.py   run the answerable questions and save raw answers for hand scoring
   tests/               unittest suite, standard library only (the API tests bind loopback)
   docs/
     pdf-list.md        bibliography: title, source, licence, page count
@@ -357,32 +359,23 @@ Code folders are added with the task that needs them, not before.
 
 ## Corpus and licences
 
-The development/evaluation corpus has eight free documents: OSTEP chapters 4, 5, 18 and 26,
-Lessons In Electric Circuits volumes I and IV, Computer Networks: A Systems Approach v6.1,
-and the RP2040 datasheet (91 of its 615 pages). 1,712 selected pages, 1,706 with text,
-5,988 chunks.
+The corpus has four free documents: Lessons In Electric Circuits volumes I and IV,
+Computer Networks: A Systems Approach v6.1, and the RP2040 datasheet (91 of its 615
+pages). 1,653 selected pages, 1,652 with text, 5,789 chunks.
 
-**The installer ships only the four redistributable PDFs** (both Lessons In Electric Circuits
-volumes, Computer Networks, and the unmodified RP2040 datasheet) and their derived chunks and
-text vectors. Page-image vectors and ColSmol weights are not shipped; they are built or cached
-in the user's own environment. The OSTEP chapters are free to download from the authors,
-but the book is copyrighted, its preface says "free" does not mean open source, and it asks
-readers to link to the chapters rather than make local copies. `data/sources.json` therefore
-marks them `"bundle": false`; `src/packaging.py` leaves their PDFs, chunks and text vectors
-out of the PyInstaller payload, and the window only suggests questions for
-documents actually in the index. For a local source checkout, `python scripts/fetch_ostep.py`
-downloads the four official chapters into the git-ignored `data/pdfs/` and prints the rebuild
-commands; in the installed app, download them from
-<https://pages.cs.wisc.edu/~remzi/OSTEP/> and add them on the Documents page.
-`THIRD_PARTY.md` records every licence and source, and `LICENSE` is MIT for the project's own
-code.
+All four are redistributable, and the installer ships their PDFs and derived chunks and
+text vectors unmodified. Page-image vectors and ColSmol weights are not shipped; they are
+built or cached in the user's own environment. `data/sources.json` still supports a
+`"bundle": false` flag: any entry marked that way is left out of the PyInstaller payload
+with its derived files, and the window only suggests questions for documents actually in
+the index. `THIRD_PARTY.md` records every licence and source, and `LICENSE` is MIT for the
+project's own code.
 
 `data/sources.json` is the manifest that decides what gets indexed, including optional
 page ranges and the `bundle` flag; `docs/pdf-list.md` is the bibliography (title, source,
 licence, page count).
 
 ```bash
-python scripts/fetch_ostep.py   # optional: OSTEP chapters into data/pdfs/ for local work
 python -m src.corpus --list     # what would be indexed, with chunk counts
 python -m src.corpus --build    # write index/chunks/<hash>.jsonl
 ```
@@ -416,7 +409,7 @@ python -m src.loader data/pdfs/dcn_question_bank.pdf --pages 1-2 --chars 400
 
 Verified on the first two corpus files:
 
-- `ostep-cpu-intro.pdf` — 13 pages, 29,484 chars, no empty pages
+- `liec-dc.pdf` — 557 pages, 1,174,769 chars, no empty pages
 - `rp2040-datasheet.pdf` — 615 pages, 1,938,952 chars, no empty pages
 - a scanned chapter (throwaway test) — correctly reports 3 of 4 pages empty instead of returning nothing
 
@@ -443,14 +436,13 @@ Rules, and why each one exists:
 
 ```bash
 python -m src.chunker data/pdfs/rp2040-datasheet.pdf --pages 201 --chars 400
-python -m src.chunker data/pdfs/ostep-cpu-intro.pdf --write
+python -m src.chunker data/pdfs/rp2040-datasheet.pdf --pages 9-60 --write
 ```
 
 Measured:
 
 | File | Chunks | Median | Max | Margin lines removed |
 | --- | --- | --- | --- | --- |
-| `ostep-cpu-intro.pdf` | 48 | 605c | 1,904c | 6 |
 | `rp2040-datasheet.pdf` | 2,083 | 759c | 3,196c | 4 |
 
 Datasheet page 201 (three register tables) comes out as exactly one chunk with every
@@ -529,7 +521,7 @@ python -m unittest discover -s tests -v
 | `tests/test_desktop.py` | WebView2 gets a persistent profile directory under the app-data folder with `private_mode=False` (so History survives restart) |
 | `tests/test_search.py` extra coverage | vector files mixed across embedding models are refused, and a query model that differs from the saved vectors is refused before any embedding call |
 | `tests/test_vision_setup.py` | `detect_vision_torch.py` selects XPU for an Intel Arc + driver >= 32.0.101.9033, CUDA for NVIDIA, CPU otherwise and on explicit override; `setup-vision.bat` names the right wheels for each plan |
-| `tests/test_packaging.py` | the single `VERSION` source read by server and installer; the PyInstaller payload drops `bundle: false` PDFs and their chunks/vectors, ships `src/vision_worker.py` as data under `src`, leaves out `index/visual`, ColSmol caches, legacy `vision/hf_home` and every vision runtime/native library; `--check` refuses missing base inputs (`web/dist`, `VERSION`, `pixeloPDF.cmd`, `sources.json`, `vision_worker.py`); the spec has no vision bundling calls and excludes torch, torchvision, transformers, sentence-transformers and huggingface_hub; the real manifest keeps OSTEP out of the bundle |
+| `tests/test_packaging.py` | the single `VERSION` source read by server and installer; the PyInstaller payload drops `bundle: false` PDFs and their chunks/vectors, ships `src/vision_worker.py` as data under `src`, leaves out `index/visual`, ColSmol caches, legacy `vision/hf_home` and every vision runtime/native library; `--check` refuses missing base inputs (`web/dist`, `VERSION`, `pixeloPDF.cmd`, `sources.json`, `vision_worker.py`); the spec has no vision bundling calls and excludes torch, torchvision, transformers, sentence-transformers and huggingface_hub; the real manifest bundles the four corpus documents |
 | `tests/test_vision_env.py` | failed probes are never cached or persisted, successful probes are cached in memory and `vision_probe.json`, refresh bypasses both and clears a stale success, a missing interpreter is reported without spawning it, `select_interpreter` stops at the first usable candidate, a configured interpreter is the only candidate; hardware plan detection (NVIDIA/Arc/CPU/override), wheel commands per family, compatibility notes for ready/mismatched/missing/unavailable states, and index status for absent/matching/mismatched indexes |
 | `tests/test_vision_worker.py` | auto XPU→CUDA→CPU device/dtype choice and explicit overrides/refusals, probe reports missing packages without raising and ready versions/devices, load caches encoders, applies the legacy HF cache offline, falls back to the default cache online, load errors are worker errors; encode writes indexed `.npz` for query/document inputs and rejects bad kinds/counts; `--probe` prints one JSON object; `_drop_script_dir` removes only the worker script folder from `sys.path` |
 | `tests/test_providers.py` | local vs hosted `answer_target`, hosted-only fields and key isolation, hosted lookup fallback, `get` understanding both route families, reasoning-effort support, local provider choices unchanged |
@@ -1014,9 +1006,9 @@ upgrades without being overwritten or resurrected. The
 version string lives once in `VERSION`; `installer.iss` reads it at compile time and
 `src/server.py` uses it for the health check and logs. The base PyInstaller payload is built
 by `src/packaging.py`: only the redistributable PDFs, their chunk/text-vector files,
-`src/vision_worker.py` as data, `web/dist`, `VERSION` and non-PDF data are included, so OSTEP
-chapters, user uploads, `index/visual` vectors, Hugging Face caches and the vision runtime
-never enter the installer. Both build scripts run `python -m src.packaging --check` first and
+`src/vision_worker.py` as data, `web/dist`, `VERSION` and non-PDF data are included, so
+`bundle: false` chapters, user uploads, `index/visual` vectors, Hugging Face caches and the
+vision runtime never enter the installer. Both build scripts run `python -m src.packaging --check` first and
 refuse to build when the base inputs (`web/dist/index.html`, `VERSION`,
 `pixeloPDF.cmd`, `data/sources.json`, `src/vision_worker.py`) are missing. `pixelopdf.spec` excludes torch,
 torchvision, transformers, sentence-transformers, peft, accelerate, huggingface_hub, kernels

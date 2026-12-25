@@ -1,8 +1,8 @@
-"""Run the fixed 24-answer set and save raw answers for hand scoring.
+"""Run the answerable question set and save raw answers for hand scoring.
 
 Phase 1 scores retrieval, citations and refusal. It does not judge the prose,
 so this script runs every answerable question in ``data/questions.jsonl``
-(24 of the 29; the five refusal questions are excluded) through the same
+(the refusal questions are excluded) through the same
 ``evaluate(..., answers=True)`` path and writes what the model actually said,
 with the pages it cited and the evidence notes from the sheet.
 
@@ -34,7 +34,7 @@ from src import settings  # noqa: E402
 from src.llm import LLMError  # noqa: E402
 from src.search import SearchError, load_index  # noqa: E402
 
-EXPECTED_ANSWERS = 24
+EXPECTED_ANSWERS = 13
 
 
 def review_sheet(results: list[ev.Result], k: int, hybrid: bool) -> str:
@@ -76,7 +76,7 @@ def review_sheet(results: list[ev.Result], k: int, hybrid: bool) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run the 24 answerable questions and save raw answers for hand scoring."
+        description="Run the answerable questions and save raw answers for hand scoring."
     )
     parser.add_argument("--out", type=Path, required=True, help="raw JSON to write")
     parser.add_argument("--sheet", type=Path, help="optional markdown review sheet")

@@ -17,7 +17,7 @@ images - and two of the three figure questions are like that. So PyMuPDF draws
 the page at a fixed DPI instead of collecting bitmaps. The embedded-image count
 stays a hint about scans, never a figure detector.
 
-    python -m src.pageimage data/pdfs/ostep-cpu-intro.pdf 6
+    python -m src.pageimage data/pdfs/liec-dc.pdf 6
     python -m src.pageimage data/pdfs/rp2040-datasheet.pdf 30,48 --dpi 150
 """
 

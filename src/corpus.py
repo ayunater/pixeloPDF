@@ -35,8 +35,9 @@ class Source:
     licence: str
     topic: str
     pages: str
-    # False for documents the installer must not redistribute (OSTEP chapters);
-    # see THIRD_PARTY.md and src/packaging.py. The local index is unaffected.
+    # False for documents the installer must not redistribute (for example,
+    # copyrighted chapters); see THIRD_PARTY.md and src/packaging.py. The local
+    # index is unaffected.
     bundle: bool = True
 
 
@@ -48,10 +49,10 @@ def load_sources(path: str | Path = SOURCES_FILE) -> list[Source]:
 def document_titles(path: str | Path = SOURCES_FILE) -> dict[str, str]:
     """Human titles by document id, for the prompt.
 
-    ``ostep-threads-intro`` is a stable id but a poor label for the model; the
-    manifest already carries "OSTEP, Ch. 26 Concurrency: An Introduction". The
-    mapping is best-effort: a missing or malformed manifest falls back to the
-    ids rather than stopping an answer, and user PDFs have no manifest entry.
+    ``cn-systems-approach`` is a stable id while the manifest carries the full
+    title "Computer Networks: A Systems Approach, v6.1". The mapping is
+    best-effort: a missing or malformed manifest falls back to the ids rather
+    than stopping an answer, and user PDFs have no manifest entry.
     """
     try:
         sources = load_sources(path)
